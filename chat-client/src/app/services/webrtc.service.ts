@@ -160,7 +160,7 @@ export class WebRTCService {
 
   private async handleOffer(msg: any) {
     if (this.callState() !== 'IDLE') return;
-    this.currentPartnerId = msg.senderId;
+    this.currentPartnerId = msg.isGroup ? msg.recipientId : msg.senderId;
     this.isGroupCall = msg.isGroup;
     this.isVideoCall$.next(msg.videoEnabled !== false);
     this.callState.set('INCOMING');

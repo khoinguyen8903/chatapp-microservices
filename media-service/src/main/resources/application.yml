@@ -41,6 +41,6 @@ minio:
   # Frontend sẽ gọi link này -> Gateway -> MinIO
   public-url: ${MINIO_PUBLIC_URL:https://api.chatify.asia}
 
-  access-key: ${MINIO_ACCESS_KEY:minioadmin}
-  secret-key: ${MINIO_SECRET_KEY:minioadmin}
+  access-key: ${MINIO_ACCESS_KEY}
+  secret-key: ${MINIO_SECRET_KEY}
   bucket-name: ${MINIO_BUCKET:chatapp-files}

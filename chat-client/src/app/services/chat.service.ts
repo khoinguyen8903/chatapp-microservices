@@ -1,4 +1,4 @@
-import { Injectable } from '@angular/core';
+import { Injectable, signal } from '@angular/core';
 import { HttpClient } from '@angular/common/http';
 import { environment } from '../../environments/environment';
 import { 
@@ -10,7 +10,7 @@ import {
   MessageType,
   MessageStatus 
 } from '../models/chat.models'; 
-import { Observable, Subject } from 'rxjs';
+import { Observable, Subject, throwError } from 'rxjs';
 import { AuthService } from './auth.service'; 
 
 import SockJS from 'sockjs-client';
@@ -22,6 +22,8 @@ import { Stomp } from '@stomp/stompjs';
 export class ChatService {
   private apiUrl = environment.apiUrl;
   private stompClient: any;
+  readonly connected = signal(false);
+  readonly onConnected = new Subject<void>();
   
   private messageSubject = new Subject<ChatMessage>();
   private messageUpdateSubject = new Subject<ChatMessage>(); // reactions / edits
@@ -57,6 +59,20 @@ export class ChatService {
     return this.uploadImage(file);
   }
 
+  attachment(content: string): Observable<Blob> {
+    let path: string;
+    try {
+      path = new URL(content, this.apiUrl).pathname;
+    } catch {
+      return throwError(() => new Error('Invalid attachment URL'));
+    }
+    // Objects stored before the migration also have this path. Always send the JWT to our gateway.
+    if (!/^\/chatapp-files\/[^/%]+$/.test(path)) {
+      return throwError(() => new Error('Unknown attachment'));
+    }
+    return this.http.get(`${this.apiUrl}${path}`, { responseType: 'blob' });
+  }
+
   createGroup(groupName: string, adminId: string, memberIds: string[]): Observable<ChatRoom> {
       const payload = { groupName, adminId, memberIds };
       return this.http.post<ChatRoom>(`${this.apiUrl}/rooms/group`, payload);
@@ -64,41 +80,47 @@ export class ChatService {
 
   // --- WEBSOCKET CONNECTION ---
   connect(currentUser: any): void {
-    if (this.stompClient && this.stompClient.connected) {
+    if (this.stompClient?.active) {
       return;
     }
     
-    //  Gắn Token vào URL Query Param
     const token = this.authService.getToken();
-    let socketUrl = `${this.apiUrl}/ws`;
-    
-    if (token) {
-        socketUrl += `?token=${token}`; // Gateway sẽ đọc token từ đây
-        console.log('🔐 [ChatService] Appending token to WebSocket URL');
-    }
+    if (!token) return;
+    this.stompClient = Stomp.over(() => new SockJS(`${this.apiUrl}/ws`));
+    this.stompClient.reconnectDelay = 5000;
+    this.stompClient.debug = () => {};
+    this.stompClient.beforeConnect = () => {
+      const currentToken = this.authService.getToken();
+      if (currentToken) this.stompClient.connectHeaders = { Authorization: `Bearer ${currentToken}` };
+      else void this.stompClient.deactivate();
+    };
+    const connectHeaders = { Authorization: `Bearer ${token}` };
 
-    // Tạo SockJS với URL đã có token
-    this.stompClient = Stomp.over(() => new SockJS(socketUrl));
-    
-    // Tùy chọn: Vẫn giữ Header trong gói STOMP để dự phòng (nhưng Gateway dùng URL là chính)
-    const connectHeaders: any = token ? { 'Authorization': `Bearer ${token}` } : {};
-    
     const _this = this;
     this.stompClient.connect(connectHeaders, function (frame: any) {
       console.log('✅ Connected to STOMP: ' + frame);
+
+      _this.activeChatSubscription = null;
+      _this.stompClient.subscribe(`/topic/presence/${currentUser.id}`, (msg: any) => {
+        if (msg.body) _this.statusSubject.next(JSON.parse(msg.body));
+      });
 
       // Subscribe logic
       _this.stompClient.subscribe(`/topic/${currentUser.id}`, function (msg: any) {
         if (msg.body) {
           const payload = JSON.parse(msg.body);
           
+          if (payload.eventType === 'FORBIDDEN') {
+            console.warn('Chat operation denied');
+            return;
+          }
           if (payload.type === 'STATUS_UPDATE') {
               _this.messageStatusSubject.next(payload);
               return; 
           }
 
           // [NEW] Group management events
-          if (payload.type === 'MEMBERS_ADDED' || payload.type === 'MEMBER_REMOVED' || payload.type === 'ROOM_ADDED' || payload.eventType === 'ROOM_UPDATED') {
+          if (payload.type === 'MEMBER_LEFT' || payload.type === 'MEMBERS_ADDED' || payload.type === 'MEMBER_REMOVED' || payload.type === 'ROOM_ADDED' || payload.eventType === 'ROOM_UPDATED') {
               _this.groupEventSubject.next(payload);
               return;
           }
@@ -166,7 +188,8 @@ export class ChatService {
               // This prevents SEEN messages from being reverted to DELIVERED on reload
               if (incomingStatus === MessageStatus.SENT) {
                   console.log('📬 [ChatService] Marking message as DELIVERED (was SENT)');
-                  _this.markAsDelivered(payload.senderId, currentUser.id);
+                  if (payload.chatId === payload.recipientId) _this.markAsDelivered(currentUser.id, payload.chatId);
+                  else _this.markAsDelivered(payload.senderId, currentUser.id);
               } else {
                   console.log('✅ [ChatService] Message already at status:', incomingStatus, '- NOT marking as DELIVERED');
               }
@@ -183,42 +206,34 @@ export class ChatService {
 
       _this.stompClient.send("/app/user.addUser", {}, currentUser.id);
 
-      // If UI already selected a chat before websocket finished connecting, subscribe now
-      if (_this.activeChatId) {
-        _this.setActiveChat(_this.activeChatId);
-      }
-      
+      _this.connected.set(true);
+      _this.onConnected.next();
     }, function(error: any) {
-       console.error('STOMP Connection Error:', error);
-       setTimeout(() => _this.connect(currentUser), 5000); 
+      console.error('STOMP Connection Error:', error);
+    }, () => {
+      _this.connected.set(false);
     });
-  }
-
-  // --- HELPER: Auth Headers ---
-  private getAuthHeaders(): any {
-      const token = this.authService.getToken();
-      return token ? { 'Authorization': `Bearer ${token}` } : {};
   }
 
   // --- ACTIONS ---
   markAsRead(senderId: string, recipientId: string) {
     if (this.stompClient && this.stompClient.connected) {
         const payload = { senderId, recipientId, status: 'SEEN' };
-        this.stompClient.send('/app/status', this.getAuthHeaders(), JSON.stringify(payload));
+        this.stompClient.send('/app/status', {}, JSON.stringify(payload));
     }
   }
 
   markAsDelivered(senderId: string, recipientId: string) {
     if (this.stompClient && this.stompClient.connected) {
         const payload = { senderId, recipientId, status: 'DELIVERED' };
-        this.stompClient.send('/app/status', this.getAuthHeaders(), JSON.stringify(payload));
+        this.stompClient.send('/app/status', {}, JSON.stringify(payload));
     }
   }
 
   sendMessage(msg: ChatMessage): boolean {
     if (this.stompClient && this.stompClient.connected) {
         try {
-            this.stompClient.send("/app/chat", this.getAuthHeaders(), JSON.stringify(msg));
+            this.stompClient.send("/app/chat", {}, JSON.stringify(msg));
             return true;
         } catch (e) {
             console.error("Error sending message:", e);
@@ -230,13 +245,13 @@ export class ChatService {
 
   sendCallSignal(payload: any) {
     if (this.stompClient && this.stompClient.connected) {
-        this.stompClient.send("/app/call", this.getAuthHeaders(), JSON.stringify(payload));
+        this.stompClient.send("/app/call", {}, JSON.stringify(payload));
     }
   }
 
   sendTyping(typingMsg: TypingMessage) {
     if (this.stompClient && this.stompClient.connected) {
-        this.stompClient.send("/app/typing", this.getAuthHeaders(), JSON.stringify(typingMsg));
+        this.stompClient.send("/app/typing", {}, JSON.stringify(typingMsg));
     }
   }
 
@@ -306,7 +321,7 @@ export class ChatService {
   sendReaction(reactionPayload: any): boolean {
     if (this.stompClient && this.stompClient.connected) {
       try {
-        this.stompClient.send('/app/chat.react', this.getAuthHeaders(), JSON.stringify(reactionPayload));
+        this.stompClient.send('/app/chat.react', {}, JSON.stringify(reactionPayload));
         return true;
       } catch (e) {
         console.error('Error sending reaction:', e);
@@ -325,7 +340,7 @@ export class ChatService {
     if (this.stompClient && this.stompClient.connected) {
       try {
         const payload = { messageId, chatId };
-        this.stompClient.send('/app/chat.revoke', this.getAuthHeaders(), JSON.stringify(payload));
+        this.stompClient.send('/app/chat.revoke', {}, JSON.stringify(payload));
         console.log('🚫 [ChatService] Revoke message sent:', payload);
         return true;
       } catch (e) {
@@ -342,17 +357,6 @@ export class ChatService {
    */
   deleteMessageForMe(messageId: string, userId: string): Observable<any> {
     return this.http.post(`${this.apiUrl}/messages/delete/${messageId}/${userId}`, {});
-  }
-
-  subscribeToStatus(partnerId: string) {
-    if (this.stompClient && this.stompClient.connected) {
-        return this.stompClient.subscribe(`/topic/status/${partnerId}`, (msg: any) => {
-            if (msg.body) {
-                this.statusSubject.next(JSON.parse(msg.body) as UserStatus);
-            }
-        });
-    }
-    return null;
   }
 
   getUserStatus(userId: string): Observable<UserStatus> {

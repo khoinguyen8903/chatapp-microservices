@@ -17,15 +17,10 @@ export class MediaService {
 
   constructor(private http: HttpClient) { }
 
-  // Upload file (for avatar or chat attachments)
-  uploadFile(file: File, uploaderId?: string): Observable<MediaUploadResponse> {
+  uploadAvatar(file: File): Observable<MediaUploadResponse> {
     const formData = new FormData();
     formData.append('file', file);
-    if (uploaderId) {
-      formData.append('uploaderId', uploaderId);
-    }
-    
-    return this.http.post<MediaUploadResponse>(`${this.apiUrl}/upload`, formData);
+    return this.http.post<MediaUploadResponse>(`${this.apiUrl}/avatar`, formData);
   }
 }
 

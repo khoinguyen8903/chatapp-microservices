@@ -24,6 +24,7 @@ const GROUP_AVATAR = 'assets/group-icon.svg';
 @Injectable({ providedIn: 'root' })
 export class ChatFacade {
   private chatService = inject(ChatService);
+  readonly connected = this.chatService.connected;
   private authService = inject(AuthService);
   private webRTCService = inject(WebRTCService);
   private notificationService = inject(NotificationService);
@@ -72,7 +73,6 @@ export class ChatFacade {
   // Quản lý tất cả subscription để cleanup gọn gàng
   private subscriptions = new Subscription();
   // Subscription riêng cho status để switch qua lại giữa các user
-  private statusSubscription: Subscription | null = null;
   private userSubscription: Subscription | null = null;
 
   constructor() {
@@ -307,6 +307,7 @@ export class ChatFacade {
     this.userSubscription = this.authService.currentUser$.subscribe((u) => this.currentUser.set(u));
 
     this.currentUser.set(current);
+    this.setupSocketListeners();
     this.chatService.connect(this.currentUser());
 
     // Hydrate current user's avatar from profile API so Sidebar shows it even after fresh login
@@ -326,7 +327,6 @@ export class ChatFacade {
     this.subscriptions.add(profileSub);
 
     this.loadRooms();
-    this.setupSocketListeners();
   }
 
   // --- SOCKET LISTENERS ---
@@ -336,11 +336,17 @@ export class ChatFacade {
     this.subscriptions = new Subscription();
 
     // 1. Nhận tin nhắn mới
+    this.subscriptions.add(this.chatService.onConnected.subscribe(() => this.loadRooms(true)));
     const msgSub = this.chatService.onMessage().subscribe((msg) => {
       if (!msg) return;
       const currentSession = this.selectedSession();
       const currentUserId = this.currentUser().id;
-      
+      const peer = msg.senderId === currentUserId ? msg.recipientId : msg.senderId;
+      const activePrivate = currentSession?.type === 'PRIVATE' && currentSession.id === peer
+        && (msg.senderId === currentUserId || msg.recipientId === currentUserId)
+        && msg.chatId !== msg.recipientId;
+      if (activePrivate && msg.chatId) this.chatService.setActiveChat(msg.chatId);
+
       console.log('📬 [Facade] Received message - From:', msg.senderId, 'To:', msg.recipientId, 
                   'ChatId:', msg.chatId, 'Type:', msg.type, 'CurrentSession:', currentSession?.name);
       
@@ -379,32 +385,8 @@ export class ChatFacade {
         }
       }
       
-      // Determine the session ID to match against
-      // For PRIVATE chats: session.id is the partner's ID
-      // For GROUP chats: session.id is the group's chatId
-      let sessionIdToMatch: string | null = null;
-      if (currentSession) {
-        if (currentSession.type === 'GROUP') {
-          // For groups, session.id is the chatId
-          sessionIdToMatch = currentSession.id;
-        } else {
-          // For private chats, compare using the real chatId for this conversation.
-          // IMPORTANT: Do NOT rely on memberIds (backend may omit it for private rooms).
-          const privateRoom = this.rawRooms().find(room =>
-            !room.isGroup &&
-            (
-              (room.senderId === currentUserId && room.recipientId === currentSession.id) ||
-              (room.senderId === currentSession.id && room.recipientId === currentUserId)
-            )
-          );
-          sessionIdToMatch = privateRoom ? privateRoom.chatId : currentSession.id;
-        }
-      }
-      
-      // Check if this message belongs to the currently open session
-      const isBelongToCurrentSession = sessionIdToMatch ? (chatId === sessionIdToMatch) : false;
-      console.log('🔍 [Facade] Message belongs to current session?', isBelongToCurrentSession,
-                  '- MessageChatId:', chatId, 'SessionChatId:', sessionIdToMatch);
+      const isBelongToCurrentSession = activePrivate ||
+        (currentSession?.type === 'GROUP' && currentSession.id === chatId);
 
       // [FIX] Filter system messages for real-time updates
       const shouldDisplayMessage = (() => {
@@ -655,20 +637,12 @@ export class ChatFacade {
         // Cập nhật số thành viên khi có người mới
         const updatedRoom = event.room;
         this.updateSessionMemberCount(updatedRoom.chatId, updatedRoom.memberIds?.length || 0);
-      } else if (event.type === 'MEMBER_REMOVED' && event.room) {
-        // Cập nhật số thành viên khi có người bị kick
-        const updatedRoom = event.room;
-        this.updateSessionMemberCount(updatedRoom.chatId, updatedRoom.memberIds?.length || 0);
-
-        // Nếu chính mình bị kick, xóa session đó
-        const currentUserId = this.currentUser().id;
-        if (event.kickedUserId === currentUserId) {
-          this.removeSession(updatedRoom.chatId);
-          // Nếu đang ở nhóm này, clear selection
-          const selectedSession = this.selectedSession();
-          if (selectedSession && selectedSession.id === updatedRoom.chatId) {
-            this.selectSession(null);
-          }
+      } else if (event.type === 'MEMBER_REMOVED') {
+        if (event.kickedUserId === this.currentUser().id) {
+          this.removeSession(event.roomId);
+          if (this.selectedSession()?.id === event.roomId) this.selectSession(null);
+        } else if (event.room) {
+          this.updateSessionMemberCount(event.roomId, event.room.memberIds?.length || 0);
         }
       } else if (event.type === 'MEMBER_LEFT' && event.room) {
         // Cập nhật số thành viên khi có người rời nhóm (leave)
@@ -696,11 +670,16 @@ export class ChatFacade {
 
   // --- API CALLS & LOGIC ---
 
-  loadRooms() {
+  loadRooms(restoreSelection = false) {
     this.chatService.getChatRooms(this.currentUser().id).subscribe({
       next: (rooms) => {
         this.rawRooms.set(rooms); // Lưu lại bản gốc
         this.mapRoomsToSessions(rooms);
+        const selected = this.selectedSession();
+        if (restoreSelection && selected) {
+          const allowed = selected.type === 'PRIVATE' || rooms.some(room => room.chatId === selected.id);
+          this.selectSession(allowed ? selected : null);
+        }
       },
       error: (err) => console.error('Error loading rooms', err)
     });
@@ -806,17 +785,13 @@ export class ChatFacade {
       // Clear active chat in chat service
       this.chatService.setActiveChat(null);
       
-      // Unsubscribe from status updates
-      if (this.statusSubscription) {
-        this.statusSubscription.unsubscribe();
-        this.statusSubscription = null;
-      }
       
       return;
     }
 
     // Normal session selection logic
     this.selectedSession.set(session);
+    this.messages.set([]);
     this.isRecipientTyping.set(false);
 
     // [PUSH NOTIFICATION] Update NotificationService about active chat room
@@ -837,7 +812,7 @@ export class ChatFacade {
           (room.senderId === session.id && room.recipientId === currentUserId)
         )
       );
-      activeChatId = privateRoom ? privateRoom.chatId : session.id;
+      activeChatId = privateRoom?.chatId ?? null;
     }
     
     this.notificationService.setActiveRoom(activeChatId);
@@ -861,7 +836,6 @@ export class ChatFacade {
         // --- LOGIC MỚI: Group không cần check online ---
         this.partnerStatus.set('ONLINE');
         this.lastSeen.set(null);
-        if (this.statusSubscription) this.statusSubscription.unsubscribe();
     }
 
     // [FIXED] Mark messages as read using unified method
@@ -869,6 +843,7 @@ export class ChatFacade {
 
     // Load Messages
     this.chatService.getChatMessages(this.currentUser().id, session.id).subscribe(msgs => {
+      if (this.selectedSession()?.id !== session.id) return;
       const currentUserId = this.currentUser().id;
       const sessionChatId = session.id;
 
@@ -905,7 +880,8 @@ export class ChatFacade {
         }
         return msg;
       });
-      this.messages.set(enrichedMessages);
+      const loaded = new Set(enrichedMessages.map(message => message.id));
+      this.messages.update(live => [...enrichedMessages, ...live.filter(message => !loaded.has(message.id))]);
     });
   }
 
@@ -922,8 +898,7 @@ export class ChatFacade {
         }
     });
 
-    if (this.statusSubscription) this.statusSubscription.unsubscribe();
-    this.statusSubscription = this.chatService.subscribeToStatus(userId);
+
   }
 
   // [UPDATE] Gửi tin nhắn
@@ -1348,7 +1323,6 @@ export class ChatFacade {
       this.notificationService.setActiveRoom(null);
       
       // Hủy subscription riêng lẻ
-      if (this.statusSubscription) this.statusSubscription.unsubscribe();
       if (this.userSubscription) this.userSubscription.unsubscribe();
       
       // Hủy toàn bộ listener socket khi component bị hủy

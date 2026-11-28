@@ -13,7 +13,9 @@ public interface ChatRoomRepository extends MongoRepository<ChatRoom, String> {
 
 
     // Tìm phòng (cả nhóm và 1-1) mà user có tham gia
-    List<ChatRoom> findByMemberIdsContaining(String memberId);
+    @org.springframework.data.mongodb.repository.Query("{ '$or': [ { 'memberIds': ?0 }, "
+            + "{ 'isGroup': { $ne: true }, 'senderId': ?0 }, { 'isGroup': { $ne: true }, 'recipientId': ?0 } ] }")
+    List<ChatRoom> findRoomsForUser(String userId);
 
     // [UNIQUE MODEL] Tìm theo ChatId - Returns Optional because each chatId is now unique
     // With the new model, there's only ONE ChatRoom per chatId (not two)

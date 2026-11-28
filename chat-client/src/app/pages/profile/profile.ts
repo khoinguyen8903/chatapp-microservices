@@ -164,11 +164,7 @@ export class ProfileComponent implements OnInit {
     this.isUploadingAvatar = true;
     this.errorMessage = '';
 
-    const userId = this.authService.getUserId();
-    // Chuyển userId thành undefined nếu null để phù hợp với hàm uploadFile
-    const validUserId = userId ? userId : undefined;
-
-    this.mediaService.uploadFile(file, validUserId)
+    this.mediaService.uploadAvatar(file)
       .pipe(
         finalize(() => {
            this.isUploadingAvatar = false;

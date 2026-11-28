@@ -10,6 +10,11 @@ import com.chatapp.chat_service.model.ChatRoom;
 import com.chatapp.chat_service.repository.ChatMessageRepository;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.domain.Sort;
+import org.springframework.data.mongodb.core.FindAndModifyOptions;
+import org.springframework.data.mongodb.core.MongoTemplate;
+import org.springframework.data.mongodb.core.query.Criteria;
+import org.springframework.data.mongodb.core.query.Query;
+import org.springframework.data.mongodb.core.query.Update;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.web.server.ResponseStatusException;
@@ -24,32 +29,35 @@ import java.util.stream.Collectors;
 @Service
 public class ChatMessageService {
 
+    @Autowired private MongoTemplate mongo;
     @Autowired private ChatMessageRepository repository;
     @Autowired private ChatRoomService chatRoomService;
     @Autowired private NotificationClient notificationClient;
     @Autowired
     private UserClient userClient;
 
+    @Autowired private com.chatapp.chat_service.client.MediaClient mediaClient;
+    private static final List<MessageType> ATTACHMENTS = List.of(MessageType.FILE, MessageType.IMAGE,
+            MessageType.VIDEO, MessageType.AUDIO);
+
+    public boolean canDownload(String url, String uploader, String caller) {
+        return repository.findByContentAndSenderIdAndTypeIn(url, uploader, ATTACHMENTS).stream()
+                .filter(msg -> visible(msg, caller) && !"REVOKED".equals(msg.getMessageStatus()))
+                .anyMatch(msg -> chatRoomService.findByChatId(msg.getChatId())
+                        .filter(room -> ChatRoomService.isMember(room, caller)).isPresent());
+    }
+
+    public boolean referencedAttachment(String url) {
+        return repository.existsByContentAndTypeIn(url, ATTACHMENTS);
+    }
+
     public ChatMessage save(ChatMessage chatMessage, String senderName) {
-        // [CRITICAL] Never persist client-side temporary IDs like "temp_..."
-        // Mongo will use any provided @Id value as the document _id.
-        if (chatMessage.getId() != null && chatMessage.getId().startsWith("temp_")) {
-            System.out.println("⚠️ [ChatMessageService] Clearing temporary client id before save: " + chatMessage.getId());
-            chatMessage.setId(null);
+        if (ATTACHMENTS.contains(chatMessage.getType())
+                && !mediaClient.ownsChatUpload(chatMessage.getContent(), chatMessage.getSenderId())) {
+            throw ChatRoomService.forbidden();
         }
-
-        // 1. Logic tạo Chat ID nếu chưa có
-        if (chatMessage.getChatId() == null || chatMessage.getChatId().isEmpty()) {
-            var chatId = chatRoomService
-                    .getChatRoomId(chatMessage.getSenderId(), chatMessage.getRecipientId(), true)
-                    .orElseThrow();
-            chatMessage.setChatId(chatId);
-        }
-
-        // [FIX] Ensure message has a valid status before saving
-        if (chatMessage.getStatus() == null) {
-            chatMessage.setStatus(MessageStatus.SENT);
-            System.out.println("⚠️ [ChatMessageService] Message had null status, set to SENT");
+        if (chatMessage.getReplyToId() != null) {
+            requireMessage(chatMessage.getReplyToId(), chatMessage.getChatId(), chatMessage.getSenderId());
         }
 
         // 2. Lưu tin nhắn
@@ -186,10 +194,7 @@ public class ChatMessageService {
         List<ChatMessage> messages;
 
         if (groupRoom.isPresent() && groupRoom.get().isGroup()) {
-            var members = groupRoom.get().getMemberIds();
-            if (members == null || !members.contains(callerId)) {
-                throw new ResponseStatusException(HttpStatus.FORBIDDEN);
-            }
+            ChatRoomService.requireMember(groupRoom.get(), callerId);
             messages = repository.findByChatId(recipientId);
             // [NEW] Enrich group messages with sender names
             enrichMessagesWithSenderNames(messages);
@@ -201,29 +206,14 @@ public class ChatMessageService {
             messages = chatId.map(repository::findByChatId).orElse(new ArrayList<>());
         }
 
-        // [FIX] Ensure all messages have a valid status (fix old messages with null status)
-        boolean hasNullStatus = messages.stream().anyMatch(msg -> msg.getStatus() == null);
-        if (hasNullStatus) {
-            System.out.println("⚠️ [ChatMessageService] Found messages with null status, fixing...");
-            List<ChatMessage> fixedMessages = messages.stream()
-                .peek(msg -> {
-                    if (msg.getStatus() == null) {
-                        // Default old messages to SEEN to avoid false unread counts
-                        msg.setStatus(MessageStatus.SEEN);
-                        System.out.println("  🔧 Fixed message ID: " + msg.getId() + " - set status to SEEN");
-                    }
-                })
-                .collect(Collectors.toList());
-            repository.saveAll(fixedMessages);
-            System.out.println("✅ [ChatMessageService] Fixed all messages with null status");
-            messages = fixedMessages;
+        if (messages.stream().anyMatch(message -> message.getStatus() == null)) {
+            String room = messages.get(0).getChatId();
+            mongo.updateMulti(Query.query(Criteria.where("chatId").is(room).and("status").is(null)),
+                    new Update().set("status", MessageStatus.SEEN), ChatMessage.class);
+            messages.stream().filter(message -> message.getStatus() == null)
+                    .forEach(message -> message.setStatus(MessageStatus.SEEN));
         }
-
-        messages = messages.stream()
-                .filter(msg -> msg.getDeletedForUsers() == null || !msg.getDeletedForUsers().contains(callerId))
-                .collect(Collectors.toList());
-
-        return messages;
+        return messages.stream().filter(message -> visible(message, callerId)).toList();
     }
 
     /**
@@ -249,27 +239,25 @@ public class ChatMessageService {
         }
     }
 
-    public ChatMessage findById(String id) {
-        return repository.findById(id).orElseThrow(() -> new RuntimeException("Not found"));
+    private boolean visible(ChatMessage message, String caller) {
+        if (message.getType() == MessageType.SYSTEM && message.getRecipientId() != null
+                && !message.getRecipientId().equals(message.getChatId()) && !message.getRecipientId().equals(caller)) return false;
+        return message.getDeletedForUsers() == null || !message.getDeletedForUsers().contains(caller);
     }
 
-    /**
-     * [NEW] Revoke/unsend a message (everyone sees it as revoked).
-     * Sets messageStatus to 'REVOKED' without deleting the DB record.
-     */
-    public ChatMessage revokeMessage(String messageId) {
-        Optional<ChatMessage> messageOpt = repository.findById(messageId);
-        
-        if (messageOpt.isEmpty()) {
-            System.out.println("⚠️ [ChatMessageService] Message not found: " + messageId);
-            return null;
+    public ChatMessage requireMessage(String id, String expectedRoom, String caller) {
+        ChatMessage message = repository.findById(id).orElseThrow(ChatRoomService::forbidden);
+        if ((expectedRoom != null && !expectedRoom.equals(message.getChatId())) || !visible(message, caller)) {
+            throw ChatRoomService.forbidden();
         }
-        
-        ChatMessage message = messageOpt.get();
-        message.setMessageStatus("REVOKED");
-        
-        System.out.println("🚫 [ChatMessageService] Revoking message: " + messageId);
-        ChatMessage saved = repository.save(message);
+        chatRoomService.requireRoom(message.getChatId(), caller);
+        return message;
+    }
+
+    public ChatMessage revokeMessage(String messageId) {
+        ChatMessage saved = mongo.findAndModify(Query.query(Criteria.where("id").is(messageId)),
+                new Update().set("messageStatus", "REVOKED"), FindAndModifyOptions.options().returnNew(true), ChatMessage.class);
+        if (saved == null) return null;
 
         // Update sidebar preview only if this message is the latest for this chat
         try {
@@ -294,28 +282,12 @@ public class ChatMessageService {
      * Adds userId to the deletedForUsers list. Other users can still see the message.
      */
     public ChatMessage deleteMessageForUser(String messageId, String userId) {
-        Optional<ChatMessage> messageOpt = repository.findById(messageId);
-        
-        if (messageOpt.isEmpty()) {
-            System.out.println("⚠️ [ChatMessageService] Message not found: " + messageId);
-            return null;
-        }
-        
-        ChatMessage message = messageOpt.get();
-        
-        if (message.getDeletedForUsers() == null) {
-            message.setDeletedForUsers(new ArrayList<>());
-        }
-        
-        // Only add if not already in the list
-        if (!message.getDeletedForUsers().contains(userId)) {
-            message.getDeletedForUsers().add(userId);
-            System.out.println("🗑️ [ChatMessageService] Deleting message " + messageId + " for user: " + userId);
-            return repository.save(message);
-        }
-        
-        System.out.println("ℹ️ [ChatMessageService] Message already deleted for user: " + userId);
-        return message;
+        Query query = Query.query(Criteria.where("id").is(messageId));
+        // Some older documents predate this array or store it as null.
+        mongo.updateFirst(Query.query(Criteria.where("id").is(messageId).and("deletedForUsers").is(null)),
+                new Update().set("deletedForUsers", List.of()), ChatMessage.class);
+        return mongo.findAndModify(query, new Update().addToSet("deletedForUsers", userId),
+                FindAndModifyOptions.options().returnNew(true), ChatMessage.class);
     }
 
     /**
@@ -326,7 +298,15 @@ public class ChatMessageService {
      * - If user never reacted -> add new reaction
      */
     public ChatMessage reactToMessage(String messageId, String userId, String type) {
-        ChatMessage message = findById(messageId);
+        ChatMessage message = repository.findById(messageId).orElseThrow(ChatRoomService::forbidden);
+        Query observed = Query.query(Criteria.where("id").is(messageId));
+        var prior = message.getReactions();
+        if (prior != null && !prior.isEmpty()) {
+            observed.addCriteria(Criteria.where("reactions").is(prior.stream()
+                    .map(r -> new ChatMessage.Reaction(r.getUserId(), r.getType())).toList()));
+        } else {
+            observed.addCriteria(new Criteria().orOperator(Criteria.where("reactions").is(null), Criteria.where("reactions").size(0)));
+        }
 
         if (message.getReactions() == null) {
             message.setReactions(new ArrayList<>());
@@ -350,99 +330,13 @@ public class ChatMessageService {
             message.getReactions().add(new ChatMessage.Reaction(userId, type));
         }
 
-        return repository.save(message);
+        ChatMessage changed = mongo.findAndModify(observed, new Update().set("reactions", message.getReactions()),
+                FindAndModifyOptions.options().returnNew(true), ChatMessage.class);
+        if (changed == null) throw new ResponseStatusException(HttpStatus.CONFLICT);
+        return changed;
     }
 
-    public void updateStatus(String id, MessageStatus status) {
-        repository.findById(id).ifPresent(message -> {
-            message.setStatus(status);
-            repository.save(message);
-        });
-    }
-
-    /**
-     * [UTILITY] Get all messages (for migration purposes)
-     */
-    public List<ChatMessage> findAll() {
-        return repository.findAll();
-    }
-
-    /**
-     * [UTILITY] Fix all messages with null status by setting them to SEEN
-     * This prevents old messages from being incorrectly counted as unread
-     */
-    public List<ChatMessage> fixMessagesWithNullStatus() {
-        System.out.println("🔧 [ChatMessageService] Fixing messages with null status...");
-        
-        List<ChatMessage> allMessages = repository.findAll();
-        List<ChatMessage> messagesToFix = allMessages.stream()
-            .filter(msg -> msg.getStatus() == null)
-            .peek(msg -> {
-                // Set old messages to SEEN to avoid false unread counts
-                msg.setStatus(MessageStatus.SEEN);
-                System.out.println("  🔄 Fixed message ID: " + msg.getId() + " - set status to SEEN");
-            })
-            .collect(Collectors.toList());
-        
-        if (!messagesToFix.isEmpty()) {
-            repository.saveAll(messagesToFix);
-            System.out.println("✅ [ChatMessageService] Fixed " + messagesToFix.size() + " messages");
-        }
-        
-        return messagesToFix;
-    }
-
-    /**
-     * [CRITICAL] Validate if a message status can transition to a new status
-     * Message status must follow the state machine: SENT -> DELIVERED -> SEEN
-     * NEVER allow backward transitions (e.g., SEEN -> DELIVERED)
-     * 
-     * @param currentStatus The current status of the message
-     * @param targetStatus The desired new status
-     * @return true if transition is allowed, false otherwise
-     */
-    private boolean canTransitionTo(MessageStatus currentStatus, MessageStatus targetStatus) {
-        // If current status is null, allow any transition (for migration of old data)
-        if (currentStatus == null) {
-            System.out.println("⚠️ [ChatMessageService] Message has null status, allowing transition to " + targetStatus);
-            return true;
-        }
-        
-        // If already at target status, no update needed
-        if (currentStatus == targetStatus) {
-            return false;
-        }
-        
-        // Define valid state transitions based on message lifecycle
-        // SENT (0) -> DELIVERED (1) -> SEEN (2)
-        int currentLevel = getStatusLevel(currentStatus);
-        int targetLevel = getStatusLevel(targetStatus);
-        
-        // Only allow forward transitions (moving to a higher level)
-        boolean canTransition = targetLevel > currentLevel;
-        
-        if (!canTransition) {
-            System.out.println("🚫 [ChatMessageService] BLOCKED backward transition: " + 
-                               currentStatus + " -> " + targetStatus + " (not allowed)");
-        }
-        
-        return canTransition;
-    }
-    
-    /**
-     * Get the numeric level of a message status for comparison
-     * SENT = 0, DELIVERED = 1, SEEN = 2
-     */
-    private int getStatusLevel(MessageStatus status) {
-        switch (status) {
-            case SENT: return 0;
-            case DELIVERED: return 1;
-            case SEEN: return 2;
-            default: return -1; // Unknown status
-        }
-    }
-
-    public List<ChatMessage> updateStatuses(String senderId, String recipientId, MessageStatus status) {
+    public long updateStatuses(String senderId, String recipientId, MessageStatus status, String caller) {
         System.out.println("📝 [ChatMessageService] updateStatuses called - Sender: " + senderId + 
                            ", Recipient: " + recipientId + ", Status: " + status);
         
@@ -454,115 +348,39 @@ public class ChatMessageService {
         
         if (groupRoom.isPresent() && groupRoom.get().isGroup()) {
             // For GROUP chat: recipientId is the chatId
+            ChatRoomService.requireSameUser(caller, senderId);
+            ChatRoomService.requireMember(groupRoom.get(), caller);
             chatId = recipientId;
             isGroup = true;
             System.out.println("📊 [ChatMessageService] GROUP chat detected - ChatId: " + chatId);
         } else {
             // For 1-1 chat: get chatId from senderId and recipientId
+            ChatRoomService.requireSameUser(caller, recipientId);
             var chatIdOpt = chatRoomService.getChatRoomId(senderId, recipientId, false);
             if (chatIdOpt.isEmpty()) {
                 System.out.println("⚠️ [ChatMessageService] ChatId not found for Sender: " + senderId + 
                                    ", Recipient: " + recipientId);
-                return new ArrayList<>();
+                return 0;
             }
             chatId = chatIdOpt.get();
             System.out.println("👤 [ChatMessageService] 1-1 chat detected - ChatId: " + chatId);
         }
 
-        List<ChatMessage> messages = repository.findByChatId(chatId);
-        System.out.println("📨 [ChatMessageService] Found " + messages.size() + " total messages in chat");
-        
-        // [DEBUG] Log status distribution before update
-        long sentCount = messages.stream().filter(m -> m.getStatus() == MessageStatus.SENT).count();
-        long deliveredCount = messages.stream().filter(m -> m.getStatus() == MessageStatus.DELIVERED).count();
-        long seenCount = messages.stream().filter(m -> m.getStatus() == MessageStatus.SEEN).count();
-        long nullCount = messages.stream().filter(m -> m.getStatus() == null).count();
-        System.out.println("📊 [ChatMessageService] Status distribution - SENT: " + sentCount + 
-                           ", DELIVERED: " + deliveredCount + ", SEEN: " + seenCount + ", NULL: " + nullCount);
-        
-        List<ChatMessage> messagesToUpdate;
-        
-        if (isGroup) {
-            // For GROUP: Mark all messages NOT sent by the current user (senderId) with the new status
-            messagesToUpdate = messages.stream()
-                    .filter(msg -> !msg.getSenderId().equals(senderId))
-                    .filter(msg -> canTransitionTo(msg.getStatus(), status)) // [CRITICAL FIX] Prevent backward transitions
-                    .peek(msg -> {
-                        System.out.println("  🔄 Updating message ID: " + msg.getId() + " from " + msg.getStatus() + " to " + status);
-                        msg.setStatus(status);
-                    })
-                    .collect(Collectors.toList());
-            System.out.println("👥 [ChatMessageService] GROUP: Marking messages NOT from " + senderId);
+        var criteria = Criteria.where("chatId").is(chatId);
+        if (isGroup) criteria.and("senderId").ne(caller);
+        else criteria.and("senderId").is(senderId).and("recipientId").is(caller);
+        var update = new Update().set("status", status);
+        if (status == MessageStatus.SEEN) {
+            mongo.updateMulti(Query.query(new Criteria().andOperator(criteria, Criteria.where("readBy").is(null))),
+                    new Update().set("readBy", List.of()), ChatMessage.class);
+            update.addToSet("readBy", caller);
+        } else if (status == MessageStatus.DELIVERED) {
+            criteria.and("status").is(MessageStatus.SENT);
         } else {
-            // For 1-1: Mark messages sent by the other person (senderId in payload) with the new status
-            messagesToUpdate = messages.stream()
-                    .filter(msg -> msg.getSenderId().equals(senderId))
-                    .filter(msg -> canTransitionTo(msg.getStatus(), status)) // [CRITICAL FIX] Prevent backward transitions
-                    .peek(msg -> {
-                        System.out.println("  🔄 Updating message ID: " + msg.getId() + " from " + msg.getStatus() + " to " + status);
-                        msg.setStatus(status);
-                    })
-                    .collect(Collectors.toList());
-            System.out.println("💬 [ChatMessageService] 1-1: Marking messages FROM " + senderId);
+            throw ChatRoomService.forbidden();
         }
-
-        System.out.println("✍️ [ChatMessageService] Updating " + messagesToUpdate.size() + " messages to " + status);
-        
-        if (!messagesToUpdate.isEmpty()) {
-            // Save all updated messages to database
-            List<ChatMessage> savedMessages = repository.saveAll(messagesToUpdate);
-            System.out.println("✅ [ChatMessageService] Successfully saved " + savedMessages.size() + 
-                               " messages with status " + status);
-            
-            // [VERIFICATION] Re-query to verify persistence
-            List<ChatMessage> verifyMessages = repository.findByChatId(chatId);
-            long verifySeenCount = verifyMessages.stream().filter(m -> m.getStatus() == MessageStatus.SEEN).count();
-            System.out.println("🔍 [ChatMessageService] Verification - SEEN messages after update: " + verifySeenCount);
-            
-            return savedMessages;
-        } else {
-            System.out.println("ℹ️ [ChatMessageService] No messages to update (all already " + status + ")");
-        }
-        
-        return messagesToUpdate;
-    }
-
-    /**
-     * [NEW] Update read receipts for group chat messages
-     * When a user views a message, add their userId to the readBy list
-     * This enables showing avatars of who has seen each message (like Messenger)
-     */
-    public ChatMessage markMessageAsSeenByUser(String messageId, String userId) {
-        Optional<ChatMessage> messageOpt = repository.findById(messageId);
-
-        if (messageOpt.isEmpty()) {
-            System.out.println("⚠️ [ChatMessageService] Message not found: " + messageId);
-            return null;
-        }
-
-        ChatMessage message = messageOpt.get();
-
-        // Initialize readBy list if null
-        if (message.getReadBy() == null) {
-            message.setReadBy(new ArrayList<>());
-        }
-
-        // Add user to readBy if not already there
-        if (!message.getReadBy().contains(userId)) {
-            message.getReadBy().add(userId);
-            System.out.println("✅ [ChatMessageService] User " + userId + " marked message " + messageId + " as seen");
-
-            // Also update status to SEEN
-            if (message.getStatus() == null || message.getStatus() == MessageStatus.SENT || message.getStatus() == MessageStatus.DELIVERED) {
-                message.setStatus(MessageStatus.SEEN);
-            }
-
-            ChatMessage saved = repository.save(message);
-            return saved;
-        }
-
-        System.out.println("ℹ️ [ChatMessageService] User " + userId + " already marked message " + messageId + " as seen");
-        return message;
+        return mongo.updateMulti(Query.query(criteria), update,
+                ChatMessage.class).getModifiedCount();
     }
 
     // =============================================
@@ -573,69 +391,27 @@ public class ChatMessageService {
      * Find media messages (images, videos, files) in a chat.
      * Works for both group chats (chatId) and private chats (partnerId).
      */
-    public List<ChatMessage> findMediaByChat(String chatIdOrPartnerId, List<MessageType> types) {
-        Sort sort = Sort.by(Sort.Direction.DESC, "timestamp");
-        
-        // First try to find by exact chatId (works for group chats)
-        Optional<ChatRoom> roomOpt = chatRoomService.findByChatId(chatIdOrPartnerId);
-        
-        if (roomOpt.isPresent()) {
-            // Group chat or room found directly by chatId
-            return repository.findByChatIdAndTypeIn(chatIdOrPartnerId, types, sort);
-        }
-        
-        // For private chats, search by participant ID
-        List<ChatMessage> results = repository.findByParticipantAndTypeIn(chatIdOrPartnerId, types, sort);
-        
-        // Limit results to avoid memory issues
-        if (results.size() > 100) {
-            return results.subList(0, 100);
-        }
-        
-        return results;
+    public List<ChatMessage> findMediaByChat(String roomOrPeer, List<MessageType> types, String caller) {
+        String room = chatRoomService.resolveRoom(roomOrPeer, caller).getChatId();
+        return repository.findByChatIdAndTypeIn(room, types, Sort.by(Sort.Direction.DESC, "timestamp"))
+                .stream().filter(message -> visible(message, caller) && !"REVOKED".equals(message.getMessageStatus())).toList();
     }
 
-    // =============================================
-    // SEARCH IN CONVERSATION METHODS
-    // =============================================
-
-    /**
-     * Search messages by keyword in a chat conversation.
-     * Only searches TEXT messages.
-     */
-    public List<ChatMessage> searchMessagesInChat(String chatIdOrPartnerId, String keyword) {
-        if (keyword == null || keyword.trim().isEmpty()) {
-            return new ArrayList<>();
-        }
-        
-        Sort sort = Sort.by(Sort.Direction.DESC, "timestamp");
-        
-        // Escape special regex characters in keyword
-        String escapedKeyword = keyword.replaceAll("([\\[\\]\\\\^$.|?*+(){}])", "\\\\$1");
-        
-        List<ChatMessage> results = repository.searchByContentInChat(chatIdOrPartnerId, escapedKeyword, sort);
-        
-        // Limit results
-        if (results.size() > 50) {
-            return results.subList(0, 50);
-        }
-        
-        return results;
+    public List<ChatMessage> searchMessagesInChat(String roomOrPeer, String keyword, String caller) {
+        String room = chatRoomService.resolveRoom(roomOrPeer, caller).getChatId();
+        if (keyword.isBlank()) return List.of();
+        return repository.searchByContentInChat(room, java.util.regex.Pattern.quote(keyword),
+                        Sort.by(Sort.Direction.DESC, "timestamp")).stream()
+                .filter(message -> visible(message, caller)).limit(50).toList();
     }
 
     /**
      * Find messages around a specific message for search navigation.
      * Returns messages before and after the target message.
      */
-    public List<ChatMessage> findMessagesAround(String chatId, String messageId, int before, int after) {
-        // Find the target message first
-        Optional<ChatMessage> targetOpt = repository.findById(messageId);
-        if (targetOpt.isEmpty()) {
-            System.out.println("⚠️ [ChatMessageService] Target message not found: " + messageId);
-            return new ArrayList<>();
-        }
-
-        ChatMessage target = targetOpt.get();
+    public List<ChatMessage> findMessagesAround(String roomOrPeer, String messageId, int before, int after, String caller) {
+        String chatId = chatRoomService.resolveRoom(roomOrPeer, caller).getChatId();
+        ChatMessage target = requireMessage(messageId, chatId, caller);
         Date targetTimestamp = target.getTimestamp();
 
         // Find messages before target (older messages)
@@ -645,8 +421,8 @@ public class ChatMessageService {
 
         // Filter out the target message from before list and limit
         beforeMessages = beforeMessages.stream()
-            .filter(m -> !m.getId().equals(messageId))
-            .limit(before)
+            .filter(m -> visible(m, caller))
+            .limit(Math.max(0, before))
             .collect(Collectors.toList());
 
         // Find messages after target (newer messages)
@@ -656,8 +432,8 @@ public class ChatMessageService {
 
         // Filter out the target message from after list and limit
         afterMessages = afterMessages.stream()
-            .filter(m -> !m.getId().equals(messageId))
-            .limit(after)
+            .filter(m -> visible(m, caller))
+            .limit(Math.max(0, after))
             .collect(Collectors.toList());
 
         // Combine: messages before (in reverse chronological) + target + messages after

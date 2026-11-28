@@ -11,6 +11,8 @@ import java.util.List;
 
 public interface ChatMessageRepository extends MongoRepository<ChatMessage, String> {
     List<ChatMessage> findByChatId(String chatId);
+    List<ChatMessage> findByContentAndSenderIdAndTypeIn(String url, String senderId, List<MessageType> types);
+    boolean existsByContentAndTypeIn(String url, List<MessageType> types);
     void deleteByChatId(String chatId);  // [NEW] Delete all messages in a chat room
     
     // [DEPRECATED] Old methods - keeping for backward compatibility
@@ -31,13 +33,7 @@ public interface ChatMessageRepository extends MongoRepository<ChatMessage, Stri
     // Find messages by chatId and type(s), sorted by timestamp descending
     List<ChatMessage> findByChatIdAndTypeIn(String chatId, List<MessageType> types, Sort sort);
     
-    // Find messages by recipientId (for private chat as partnerId) and type(s)
-    @Query("{ '$or': [ {'chatId': ?0}, {'senderId': ?0}, {'recipientId': ?0} ], 'type': { $in: ?1 } }")
-    List<ChatMessage> findByParticipantAndTypeIn(String participantId, List<MessageType> types, Sort sort);
-
-    // --- [SEARCH IN CONVERSATION] ---
-    // Text search in content field - requires text index on 'content' field
-    @Query("{ '$or': [ {'chatId': ?0}, {'senderId': ?0}, {'recipientId': ?0} ], 'content': { $regex: ?1, $options: 'i' } }")
+    @Query("{ 'chatId': ?0, 'messageStatus': { $ne: 'REVOKED' }, 'content': { $regex: ?1, $options: 'i' } }")
     List<ChatMessage> searchByContentInChat(String chatId, String keyword, Sort sort);
 
     // --- [MESSAGES AROUND TARGET] ---

@@ -1,33 +1,38 @@
 package com.chatapp.notification_service.service;
 
-import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.data.redis.core.RedisTemplate;
+import java.util.List;
+import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.data.redis.core.script.DefaultRedisScript;
 import org.springframework.stereotype.Service;
-import java.util.concurrent.TimeUnit;
 
 @Service
 public class FcmService {
+    // Legacy registrations used an unauthenticated userId. Only use bindings made after verified login.
+    private static final String USER = "verified-push:user:";
+    private static final String DEVICE = "verified-push:device:";
+    private static final int TTL_SECONDS = 30 * 24 * 60 * 60;
+    private static final DefaultRedisScript<Long> REGISTER = new DefaultRedisScript<>("""
+            redis.call('SET', KEYS[1], ARGV[1], 'EX', ARGV[3])
+            redis.call('SET', KEYS[2], ARGV[2], 'EX', ARGV[3])
+            return 1
+            """, Long.class);
+    private static final DefaultRedisScript<String> LOOKUP = new DefaultRedisScript<>("""
+            local token = redis.call('GET', KEYS[1])
+            if token and redis.call('GET', ARGV[1] .. token) == ARGV[2] then return token end
+            return nil
+            """, String.class);
 
-    @Autowired
-    private RedisTemplate<String, String> redisTemplate;
+    private final StringRedisTemplate redis;
 
-    // Tiền tố cho key để dễ quản lý trong Redis
-    private static final String REDIS_PREFIX = "user_fcm_token:";
+    public FcmService(StringRedisTemplate redis) {
+        this.redis = redis;
+    }
 
-    // 1. Lưu Token vào Redis (Key: UserId -> Value: Token)
     public void saveToken(String userId, String token) {
-        String key = REDIS_PREFIX + userId;
-        // Lưu token và set thời gian sống là 30 ngày (tùy chỉnh)
-        redisTemplate.opsForValue().set(key, token, 30, TimeUnit.DAYS);
+        redis.execute(REGISTER, List.of(USER + userId, DEVICE + token), token, userId, String.valueOf(TTL_SECONDS));
     }
 
-    // 2. Lấy Token từ Redis ra
     public String getToken(String userId) {
-        return redisTemplate.opsForValue().get(REDIS_PREFIX + userId);
-    }
-
-    // 3. Xóa Token (Khi logout)
-    public void deleteToken(String userId) {
-        redisTemplate.delete(REDIS_PREFIX + userId);
+        return redis.execute(LOOKUP, List.of(USER + userId), DEVICE, userId);
     }
 }

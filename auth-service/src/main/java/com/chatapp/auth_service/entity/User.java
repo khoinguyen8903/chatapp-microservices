@@ -48,6 +48,11 @@ public class User implements UserDetails {
 
     private String avatarUrl;
 
+    public String getAvatarUrl() {
+        if (avatarUrl == null || !avatarUrl.contains("/chatapp-files/")) return avatarUrl;
+        return avatarUrl.replace("/chatapp-files/", "/avatars/legacy/" + id + "/");
+    }
+
     // --- Các phương thức bắt buộc của UserDetails ---
     
     @JsonIgnore

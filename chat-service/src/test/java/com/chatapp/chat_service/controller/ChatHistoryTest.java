@@ -41,6 +41,7 @@ class ChatHistoryTest {
         ReflectionTestUtils.setField(messageService, "repository", messages);
         ChatController controller = new ChatController();
         ReflectionTestUtils.setField(controller, "chatMessageService", messageService);
+        ReflectionTestUtils.setField(controller, "chatRoomService", roomService);
         mvc = MockMvcBuilders.standaloneSetup(controller).build();
     }
 
@@ -48,7 +49,7 @@ class ChatHistoryTest {
     @CsvSource({"A,B,A", "A,B,B", "B,A,A", "B,A,B"})
     void bothParticipantsReadTheSamePrivateRoom(String sender, String recipient, String caller) throws Exception {
         when(rooms.findByChatId(recipient)).thenReturn(Optional.empty());
-        when(rooms.findByChatId("A_B")).thenReturn(Optional.of(ChatRoom.builder().chatId("A_B").build()));
+        when(rooms.findByChatId("A_B")).thenReturn(Optional.of(ChatRoom.builder().chatId("A_B").senderId("A").recipientId("B").build()));
         when(messages.findByChatId("A_B")).thenReturn(List.of(message("hello")));
 
         mvc.perform(get("/messages/{sender}/{recipient}", sender, recipient).header("X-User-Id", caller))
@@ -96,6 +97,42 @@ class ChatHistoryTest {
                 .andExpect(content().json("[]", true));
         verify(rooms, never()).save(any());
         verifyNoInteractions(messages);
+    }
+
+    @ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = {
+            "/messages/group/search?keyword=hello", "/messages/group/media",
+            "/messages/group/around/m1", "/rooms/group/group/members"})
+    void outsiderDeniedBeforeMessageQuery(String url) throws Exception {
+        groupWithMembers(List.of("A", "B"));
+        mvc.perform(get(url).header("X-User-Id", "C")).andExpect(status().isForbidden());
+        verifyNoInteractions(messages);
+    }
+
+    @Test
+    void anchorFromAnotherRoomIsDeniedBeforeReadingNeighbors() throws Exception {
+        groupWithMembers(List.of("A", "B"));
+        when(messages.findById("m1")).thenReturn(Optional.of(ChatMessage.builder().chatId("other").build()));
+        mvc.perform(get("/messages/group/around/m1").header("X-User-Id", "A")).andExpect(status().isForbidden());
+        verify(messages).findById("m1");
+        verifyNoMoreInteractions(messages);
+    }
+
+    @Test
+    void privatePeerSearchUsesStoredRoom() throws Exception {
+        when(rooms.findByChatId("B")).thenReturn(Optional.empty());
+        when(rooms.findByChatId("A_B")).thenReturn(Optional.of(
+                ChatRoom.builder().chatId("A_B").senderId("B").recipientId("A").build()));
+        when(messages.searchByContentInChat(eq("A_B"), anyString(), any())).thenReturn(List.of(message("found")));
+        mvc.perform(get("/messages/B/search?keyword=found").header("X-User-Id", "A"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$[0].content").value("found"));
+    }
+
+    @Test
+    void receiptsCheckTheStoredRoom() throws Exception {
+        groupWithMembers(List.of("A", "B"));
+        when(messages.findById("m1")).thenReturn(Optional.of(ChatMessage.builder().chatId("group").build()));
+        mvc.perform(get("/messages/m1/read-receipts").header("X-User-Id", "C")).andExpect(status().isForbidden());
     }
 
     private void groupWithMembers(List<String> members) {

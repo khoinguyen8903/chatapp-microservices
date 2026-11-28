@@ -11,6 +11,13 @@ import com.chatapp.chat_service.repository.ChatRoomRepository;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
+import org.springframework.data.mongodb.core.MongoTemplate;
+import org.springframework.data.mongodb.core.query.Criteria;
+import org.springframework.data.mongodb.core.query.Query;
+import org.springframework.data.mongodb.core.query.Update;
+import org.springframework.http.HttpStatus;
+import org.springframework.web.server.ResponseStatusException;
+
 import java.util.*;
 
 @Service
@@ -20,22 +27,74 @@ public class ChatRoomService {
     @Autowired private ChatMessageRepository chatMessageRepository;
     @Autowired private UserClient userClient;
 
+    @Autowired private MongoTemplate mongo;
+
+    public static void requireSameUser(String caller, String userId) {
+        if (caller == null || !caller.equals(userId)) throw forbidden();
+    }
+
+    public static ResponseStatusException forbidden() {
+        return new ResponseStatusException(HttpStatus.FORBIDDEN);
+    }
+
+    public static boolean isMember(ChatRoom room, String userId) {
+        if (userId == null) return false;
+        if (!room.isGroup() && room.getSenderId() != null && room.getRecipientId() != null) {
+            return userId.equals(room.getSenderId()) || userId.equals(room.getRecipientId());
+        }
+        return room.getMemberIds() != null && room.getMemberIds().contains(userId);
+    }
+
+    public static ChatRoom requireMember(ChatRoom room, String userId) {
+        if (!isMember(room, userId)) throw forbidden();
+        return room;
+    }
+
+    public ChatRoom requireRoom(String chatId, String caller) {
+        return requireMember(findByChatId(chatId).orElseThrow(ChatRoomService::forbidden), caller);
+    }
+
+    // Angular supplies either the stored chatId or the other user's ID.
+    public ChatRoom resolveRoom(String roomOrPeer, String caller) {
+        return findByChatId(roomOrPeer).map(room -> requireMember(room, caller))
+                .orElseGet(() -> requireRoom(privateChatId(caller, roomOrPeer), caller));
+    }
+
+    public List<ChatRoom> privateRoomsFor(String userId) {
+        return chatRoomRepository.findRoomsForUser(userId).stream()
+                .filter(room -> !room.isGroup() && isMember(room, userId)).toList();
+    }
+
+    static String privateChatId(String first, String second) {
+        return first.compareTo(second) <= 0 ? first + "_" + second : second + "_" + first;
+    }
+
+    private String requirePrivatePair(ChatRoom room, String first, String second) {
+        if (room.isGroup() || !isMember(room, first) || !isMember(room, second)) throw forbidden();
+        return room.getChatId();
+    }
+
+    public static void requireUserId(String id) {
+        if (id == null || !id.matches("[a-zA-Z0-9-]+")) throw forbidden();
+    }
+
     /**
      * 1. Lấy hoặc Tạo ChatId cho chat 1-1
      * Đảm bảo chỉ có DUY NHẤT 1 bản ghi cho mỗi cặp người dùng nhờ logic sắp xếp ID
      */
     public Optional<String> getChatRoomId(String senderId, String recipientId, boolean createIfNotExist) {
         // [QUAN TRỌNG] Sắp xếp ID để chatId luôn nhất quán (Vd: id1 < id2 thì id1_id2)
-        String[] ids = {senderId, recipientId};
-        Arrays.sort(ids);
-        String chatId = String.format("%s_%s", ids[0], ids[1]);
+        requireUserId(senderId);
+        requireUserId(recipientId);
+        String chatId = privateChatId(senderId, recipientId);
 
         return chatRoomRepository.findByChatId(chatId)
-                .map(ChatRoom::getChatId)
+                .map(room -> requirePrivatePair(room, senderId, recipientId))
                 .or(() -> {
                     if (!createIfNotExist) return Optional.empty();
 
                     ChatRoom newRoom = ChatRoom.builder()
+                            .id(chatId)
                             .chatId(chatId)
                             .senderId(senderId)     // Người khởi tạo
                             .recipientId(recipientId) // Người nhận
@@ -45,12 +104,12 @@ public class ChatRoomService {
 
                     try {
                         // Lưu duy nhất 1 bản ghi. Unique Index trên DB sẽ bảo vệ nếu có race condition
-                        chatRoomRepository.save(newRoom);
+                        chatRoomRepository.insert(newRoom);
                         System.out.println("✅ [ChatRoomService] Created unique 1-1 room: " + chatId);
                         return Optional.of(chatId);
                     } catch (Exception e) {
 
-                        return chatRoomRepository.findByChatId(chatId).map(ChatRoom::getChatId);
+                        return Optional.of(requirePrivatePair(requireRoom(chatId, senderId), senderId, recipientId));
                     }
                 });
     }
@@ -61,6 +120,7 @@ public class ChatRoomService {
     public ChatRoom createGroupChat(String adminId, String groupName, List<String> memberIds) {
         String chatId = UUID.randomUUID().toString();
 
+        memberIds.forEach(ChatRoomService::requireUserId);
         if (!memberIds.contains(adminId)) {
             memberIds = new ArrayList<>(memberIds);
             memberIds.add(adminId);
@@ -84,7 +144,8 @@ public class ChatRoomService {
      */
     public List<ChatRoom> getChatRooms(String userId) {
         // Tìm tất cả các phòng mà danh sách memberIds có chứa userId này
-        List<ChatRoom> allRooms = chatRoomRepository.findByMemberIdsContaining(userId);
+        List<ChatRoom> allRooms = new ArrayList<>(chatRoomRepository.findRoomsForUser(userId).stream()
+                .filter(room -> isMember(room, userId)).toList());
 
         // Tính toán số tin nhắn chưa đọc cho từng phòng
         for (ChatRoom room : allRooms) {
@@ -147,19 +208,8 @@ public class ChatRoomService {
      * 6. Cập nhật tin nhắn cuối cùng (Dùng cho cả 1-1 và Group)
      */
     public void updateChatRoomLastMessage(String chatId, String lastMessage, Date timestamp) {
-        chatRoomRepository.findByChatId(chatId).ifPresent(room -> {
-            room.setLastMessage(lastMessage);
-            room.setLastMessageTimestamp(timestamp);
-            chatRoomRepository.save(room);
-            System.out.println("📤 [ChatRoomService] Updated last message for: " + chatId);
-        });
-    }
-    
-    /**
-     * 7. Cập nhật ChatRoom entity (Generic update method)
-     */
-    public ChatRoom updateChatRoom(ChatRoom chatRoom) {
-        return chatRoomRepository.save(chatRoom);
+        mongo.updateFirst(Query.query(Criteria.where("chatId").is(chatId)),
+                new Update().set("lastMessage", lastMessage).set("lastMessageTimestamp", timestamp), ChatRoom.class);
     }
 
     // =============================================
@@ -177,7 +227,7 @@ public class ChatRoomService {
         if (roomOpt.isEmpty()) {
             // For private chats, roomIdOrPartnerId might be the partner's ID
             // Try to find the room by looking for a private chat between these users
-            List<ChatRoom> rooms = chatRoomRepository.findByMemberIdsContaining(userId);
+            List<ChatRoom> rooms = chatRoomRepository.findRoomsForUser(userId);
             roomOpt = rooms.stream()
                     .filter(r -> !r.isGroup())
                     .filter(r -> r.getMemberIds() != null && r.getMemberIds().contains(roomIdOrPartnerId))
@@ -206,7 +256,7 @@ public class ChatRoomService {
         
         if (roomOpt.isEmpty()) {
             // For private chats, roomIdOrPartnerId might be the partner's ID
-            List<ChatRoom> rooms = chatRoomRepository.findByMemberIdsContaining(userId);
+            List<ChatRoom> rooms = chatRoomRepository.findRoomsForUser(userId);
             roomOpt = rooms.stream()
                     .filter(r -> !r.isGroup())
                     .filter(r -> r.getMemberIds() != null && r.getMemberIds().contains(roomIdOrPartnerId))
@@ -227,8 +277,8 @@ public class ChatRoomService {
         boolean currentState = room.getMuteSettings().getOrDefault(userId, false);
         boolean newState = !currentState;
         
-        room.getMuteSettings().put(userId, newState);
-        chatRoomRepository.save(room);
+        mongo.updateFirst(Query.query(Criteria.where("chatId").is(room.getChatId())),
+                new Update().set("muteSettings." + userId, newState), ChatRoom.class);
         
         System.out.println("🔔 [ChatRoomService] Mute toggled for user " + userId + 
                           " in room " + room.getChatId() + ": " + (newState ? "MUTED" : "UNMUTED"));
@@ -332,19 +382,8 @@ public class ChatRoomService {
      * Get user's role in a group room.
      * Returns: 'OWNER', 'ADMIN', or 'MEMBER'
      */
-    public String getRole(String roomId, String userId) {
-        Optional<ChatRoom> roomOpt = chatRoomRepository.findByChatId(roomId);
-        
-        if (roomOpt.isEmpty()) {
-            throw new RuntimeException("Room not found: " + roomId);
-        }
-        
-        ChatRoom room = roomOpt.get();
-        
-        if (!room.isGroup()) {
-            throw new RuntimeException("Room is not a group: " + roomId);
-        }
-        
+    private String getRole(ChatRoom room, String userId) {
+        requireMember(room, userId);
         // Check if user is owner
         String ownerId = room.getOwnerId() != null ? room.getOwnerId() : room.getAdminId(); // Fallback to adminId for backward compatibility
         if (ownerId != null && ownerId.equals(userId)) {
@@ -378,9 +417,9 @@ public class ChatRoomService {
         }
         
         // Check permission: Only OWNER can promote/demote
-        String currentRole = getRole(roomId, currentUserId);
+        String currentRole = getRole(room, currentUserId);
         if (!"OWNER".equals(currentRole)) {
-            throw new RuntimeException("Only OWNER can promote/demote admins");
+            throw forbidden();
         }
         
         // Ensure target user is a member
@@ -394,26 +433,12 @@ public class ChatRoomService {
             throw new RuntimeException("Cannot promote/demote the owner");
         }
         
-        // Initialize adminIds if null
-        if (room.getAdminIds() == null) {
-            room.setAdminIds(new ArrayList<>());
+        if (!"PROMOTE".equals(action) && !"DEMOTE".equals(action)) {
+            throw new IllegalArgumentException("Invalid role action");
         }
-        
-        if ("PROMOTE".equals(action)) {
-            // Add to admin list if not already admin
-            if (!room.getAdminIds().contains(targetUserId)) {
-                room.getAdminIds().add(targetUserId);
-                System.out.println("✅ [ChatRoomService] Promoted user " + targetUserId + " to ADMIN in room " + roomId);
-            }
-        } else if ("DEMOTE".equals(action)) {
-            // Remove from admin list
-            room.getAdminIds().remove(targetUserId);
-            System.out.println("✅ [ChatRoomService] Demoted user " + targetUserId + " from ADMIN in room " + roomId);
-        } else {
-            throw new RuntimeException("Invalid action: " + action + ". Must be 'PROMOTE' or 'DEMOTE'");
-        }
-        
-        return chatRoomRepository.save(room);
+        Update update = "PROMOTE".equals(action) ? new Update().addToSet("adminIds", targetUserId)
+                : new Update().pull("adminIds", targetUserId);
+        return changeMembers(room, update);
     }
 
     /**
@@ -440,22 +465,22 @@ public class ChatRoomService {
         }
         
         // Check permission
-        String currentRole = getRole(roomId, currentUserId);
-        String targetRole = getRole(roomId, targetUserId);
+        String currentRole = getRole(room, currentUserId);
+        String targetRole = getRole(room, targetUserId);
         
         if ("MEMBER".equals(currentRole)) {
-            throw new RuntimeException("Members cannot kick other users");
+            throw forbidden();
         }
         
         // Cannot kick owner
         String ownerId = room.getOwnerId() != null ? room.getOwnerId() : room.getAdminId();
         if (ownerId != null && ownerId.equals(targetUserId)) {
-            throw new RuntimeException("Cannot kick the owner");
+            throw forbidden();
         }
         
         // ADMIN can only kick MEMBER
         if ("ADMIN".equals(currentRole) && !"MEMBER".equals(targetRole)) {
-            throw new RuntimeException("Admins can only kick members");
+            throw forbidden();
         }
         
         // [FIX] Create TWO separate system messages for different audiences:
@@ -507,17 +532,7 @@ public class ChatRoomService {
             // Continue with kick even if system messages fail
         }
         
-        // Remove from memberIds
-        if (room.getMemberIds() != null) {
-            room.getMemberIds().remove(targetUserId);
-        }
-        
-        // Remove from adminIds if they were an admin
-        if (room.getAdminIds() != null) {
-            room.getAdminIds().remove(targetUserId);
-        }
-        
-        ChatRoom updatedRoom = chatRoomRepository.save(room);
+        ChatRoom updatedRoom = changeMembers(room, new Update().pull("memberIds", targetUserId).pull("adminIds", targetUserId));
         System.out.println("✅ [ChatRoomService] Kicked user " + targetUserId + " from room " + roomId);
 
         // Return room and both system messages
@@ -547,7 +562,7 @@ public class ChatRoomService {
         }
 
         // Check if user is owner
-        String currentRole = getRole(roomId, userId);
+        String currentRole = getRole(room, userId);
         if ("OWNER".equals(currentRole)) {
             throw new RuntimeException("Owner cannot leave the group. Please delete the group or transfer ownership first.");
         }
@@ -585,17 +600,7 @@ public class ChatRoomService {
             // Continue even if system message fails
         }
 
-        // Remove from memberIds
-        if (room.getMemberIds() != null) {
-            room.getMemberIds().remove(userId);
-        }
-
-        // Remove from adminIds if they were an admin
-        if (room.getAdminIds() != null) {
-            room.getAdminIds().remove(userId);
-        }
-
-        ChatRoom updatedRoom = chatRoomRepository.save(room);
+        ChatRoom updatedRoom = changeMembers(room, new Update().pull("memberIds", userId).pull("adminIds", userId));
         System.out.println("✅ [ChatRoomService] User " + userId + " left room " + roomId);
 
         // Return result with system message
@@ -626,9 +631,9 @@ public class ChatRoomService {
         }
         
         // Check permission: Only OWNER can delete
-        String currentRole = getRole(roomId, userId);
+        String currentRole = getRole(room, userId);
         if (!"OWNER".equals(currentRole)) {
-            throw new RuntimeException("Only OWNER can delete the group");
+            throw forbidden();
         }
         
         // Delete all messages in this room
@@ -659,13 +664,14 @@ public class ChatRoomService {
         }
         
         // Check permission: Only OWNER or ADMIN can add members
-        String currentRole = getRole(roomId, currentUserId);
+        String currentRole = getRole(room, currentUserId);
         if (!"OWNER".equals(currentRole) && !"ADMIN".equals(currentRole)) {
-            throw new RuntimeException("Only OWNER or ADMIN can add members");
+            throw forbidden();
         }
         
         // Filter out users who are already members
         List<String> existingMemberIds = room.getMemberIds() != null ? room.getMemberIds() : new ArrayList<>();
+        newUserIds.forEach(ChatRoomService::requireUserId);
         List<String> usersToAdd = new ArrayList<>();
         for (String userId : newUserIds) {
             if (!existingMemberIds.contains(userId)) {
@@ -677,14 +683,8 @@ public class ChatRoomService {
             throw new RuntimeException("All users are already members of this group");
         }
         
-        // Add new members
-        if (room.getMemberIds() == null) {
-            room.setMemberIds(new ArrayList<>());
-        }
-        room.getMemberIds().addAll(usersToAdd);
-        
         // Save updated room
-        ChatRoom updatedRoom = chatRoomRepository.save(room);
+        ChatRoom updatedRoom = changeMembers(room, new Update().addToSet("memberIds").each(usersToAdd.toArray()));
         
         // [NEW] Create system message
         ChatMessage systemMessage = null;
@@ -742,5 +742,12 @@ public class ChatRoomService {
         result.put("addedUserIds", usersToAdd);
         
         return result;
+    }
+    private ChatRoom changeMembers(ChatRoom room, Update update) {
+        ChatRoom changed = mongo.findAndModify(Query.query(Criteria.where("chatId").is(room.getChatId())
+                        .and("memberIds").is(room.getMemberIds()).and("adminIds").is(room.getAdminIds())), update,
+                org.springframework.data.mongodb.core.FindAndModifyOptions.options().returnNew(true), ChatRoom.class);
+        if (changed == null) throw forbidden();
+        return changed;
     }
 }

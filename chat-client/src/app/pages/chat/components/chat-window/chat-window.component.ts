@@ -5,6 +5,7 @@ import { RouterModule } from '@angular/router';
 import { PickerModule } from '@ctrl/ngx-emoji-mart';
 import { ChatFacade } from '../../chat.facade';
 import { LastSeenPipe } from '../../pipes/last-seen.pipe';
+import { AttachmentUrlPipe } from '../../pipes/attachment-url.pipe';
 import { SafeUrlPipe } from '../../pipes/safe-url.pipe';
 import { FileNamePipe } from '../../pipes/file-name.pipe';
 import { FileHelper } from '../../utils/file.helper';
@@ -19,7 +20,7 @@ import { Subscription } from 'rxjs';
 @Component({
   selector: 'app-chat-window',
   standalone: true,
-  imports: [CommonModule, FormsModule, RouterModule, PickerModule, LastSeenPipe, SafeUrlPipe, FileNamePipe, AddMemberModalComponent],
+  imports: [CommonModule, FormsModule, RouterModule, PickerModule, LastSeenPipe, SafeUrlPipe, AttachmentUrlPipe, FileNamePipe, AddMemberModalComponent],
   templateUrl: './chat-window.component.html',
   styleUrls: ['./chat-window.component.scss'],
   changeDetection: ChangeDetectionStrategy.OnPush  // ✅ OnPush for better performance
@@ -404,14 +405,8 @@ export class ChatWindowComponent implements OnInit, OnDestroy {
     
     if (!this.newMessage.trim()) return;
     
-    // If replying, send with replyToId
-    if (this.replyingToMsg && this.replyingToMsg.id) {
-      this.facade.sendMessage(this.newMessage, this.replyingToMsg.id);
-      this.replyingToMsg = null; // Clear reply after sending
-    } else {
-      this.facade.sendMessage(this.newMessage);
-    }
-    
+    if (!this.facade.sendMessage(this.newMessage, this.replyingToMsg?.id)) return;
+    this.replyingToMsg = null;
     this.newMessage = '';
     this.showEmojiPicker = false;
   }
@@ -1206,6 +1201,21 @@ export class ChatWindowComponent implements OnInit, OnDestroy {
     }
   }
 
+  downloadAttachment(event: Event, message: ChatMessage) {
+    event.preventDefault();
+    this.chatService.attachment(message.content).subscribe({
+      next: blob => {
+        const url = URL.createObjectURL(blob);
+        const link = document.createElement('a');
+        link.href = url;
+        link.download = message.fileName || 'attachment';
+        link.click();
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+      },
+      error: () => window.alert('Không thể tải tệp.')
+    });
+  }
+
   onAvatarError(event: Event) {
     const img = event.target as HTMLImageElement | null;
     if (!img) return;
@@ -1220,7 +1230,7 @@ export class ChatWindowComponent implements OnInit, OnDestroy {
     const dur = Number.isFinite(audioEl.duration) ? audioEl.duration : 0;
     if (!dur || dur <= 0) {
       // Fallback for servers that don't expose duration via media metadata (e.g., missing range support)
-      this.tryResolveAudioDurationFromUrl(msg);
+      this.tryResolveAudioDurationFromUrl(msg, audioEl.currentSrc);
       return;
     }
 
@@ -1245,10 +1255,9 @@ export class ChatWindowComponent implements OnInit, OnDestroy {
     return (!!msg?.id && msg.id === key) || (!!msg?.content && msg.content === key);
   }
 
-  private tryResolveAudioDurationFromUrl(msg: ChatMessage) {
+  private tryResolveAudioDurationFromUrl(msg: ChatMessage, url: string) {
     const key = this.getAudioKey(msg);
-    const url = msg?.content;
-    if (!key || !url) return;
+    if (!key || !url.startsWith('blob:')) return;
     if (this.audioDurationByMessageKey.has(key)) return;
     if (this.audioDurationResolveInFlight.has(key)) return;
 

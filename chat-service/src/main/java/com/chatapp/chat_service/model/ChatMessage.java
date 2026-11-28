@@ -34,6 +34,14 @@ public class ChatMessage {
     private String recipientId;
     private String content;
     private String fileName; // Original filename for file attachments
+    public String getContent() {
+        return "REVOKED".equals(messageStatus) ? null : content;
+    }
+
+    public String getFileName() {
+        return "REVOKED".equals(messageStatus) ? null : fileName;
+    }
+
     private String senderName; // [NEW] Store sender's username for display
     private Date timestamp;
 

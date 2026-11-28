@@ -20,5 +20,8 @@ public class CallMessage {
     // Dùng Map<String, Object> để linh hoạt, vì SDP và ICE có cấu trúc JSON khác nhau
     private Map<String, Object> data;
 
+    private Boolean videoEnabled;
+
+    @com.fasterxml.jackson.annotation.JsonProperty("isGroup")
     private boolean isGroup;    // Cờ đánh dấu gọi nhóm
 }

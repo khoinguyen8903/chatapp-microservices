@@ -11,6 +11,7 @@ import javax.annotation.PostConstruct;
 import java.io.IOException;
 
 @Configuration
+@org.springframework.boot.autoconfigure.condition.ConditionalOnProperty(name = "app.firebase.enabled", havingValue = "true", matchIfMissing = true)
 public class FirebaseConfig {
 
     @PostConstruct

@@ -85,8 +85,9 @@ spring:
         - id: notification-service
           uri: http://notification-service:8080
           predicates:
-            - Path=/api/notifications/**
+            - Path=/api/notifications/token
           filters:
+            - AuthenticationFilter
             - DedupeResponseHeader=Access-Control-Allow-Origin Access-Control-Allow-Credentials, RETAIN_FIRST
 
         # 8. FRIEND SERVICE
@@ -98,14 +99,18 @@ spring:
             - AuthenticationFilter
             - DedupeResponseHeader=Access-Control-Allow-Origin Access-Control-Allow-Credentials, RETAIN_FIRST
 
-        # 👇 [QUAN TRỌNG] 9. MINIO ROUTE - ĐỂ XEM/TẢI ẢNH
-        - id: minio-file-access
-          uri: http://minio:9000
+        - id: chat-attachments
+          uri: http://media-service:8083
           predicates:
             - Path=/chatapp-files/**
           filters:
-            # Route này KHÔNG có AuthenticationFilter để ảnh public ai cũng xem được
-            - DedupeResponseHeader=Access-Control-Allow-Origin Access-Control-Allow-Credentials, RETAIN_FIRST
+            - AuthenticationFilter
+
+        - id: public-avatars
+          uri: http://media-service:8083
+          predicates:
+            - Path=/avatars/**
+            - Method=GET,HEAD
 
 jwt:
   secret: ${JWT_SECRET}

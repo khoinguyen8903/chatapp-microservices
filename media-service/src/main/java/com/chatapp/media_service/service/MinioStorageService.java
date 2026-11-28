@@ -3,6 +3,8 @@ package com.chatapp.media_service.service;
 import com.chatapp.media_service.entity.MediaFile;
 import com.chatapp.media_service.repository.MediaFileRepository;
 import io.minio.*;
+import jakarta.annotation.PostConstruct;
+import java.io.InputStream;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.web.multipart.MultipartFile;
@@ -30,22 +32,21 @@ public class MinioStorageService { // Tên Class giữ nguyên
         this.mediaFileRepository = mediaFileRepository;
     }
 
-    public MediaFile uploadFile(MultipartFile file, String uploaderId) {
-        try {
-            // 1. Kiểm tra Bucket, nếu chưa có thì tạo và set Public
-            boolean found = minioClient.bucketExists(BucketExistsArgs.builder().bucket(bucketName).build());
-            if (!found) {
-                System.out.println("🔧 Bucket '" + bucketName + "' not found. Creating...");
-                minioClient.makeBucket(MakeBucketArgs.builder().bucket(bucketName).build());
+    @PostConstruct
+    public void ensurePrivateBucket() throws Exception {
+        if (!minioClient.bucketExists(BucketExistsArgs.builder().bucket(bucketName).build())) {
+            minioClient.makeBucket(MakeBucketArgs.builder().bucket(bucketName).build());
+        }
+        // Applies to existing objects as well. Stop startup if reconciliation fails.
+        minioClient.deleteBucketPolicy(DeleteBucketPolicyArgs.builder().bucket(bucketName).build());
+    }
 
-                // Tạo Policy Public Read
-                String policyJson = buildPublicReadPolicy(bucketName);
-                minioClient.setBucketPolicy(
-                        SetBucketPolicyArgs.builder().bucket(bucketName).config(policyJson).build()
-                );
-                System.out.println("✅ Bucket created and set to Public Read.");
-            }
+    public InputStream open(MediaFile file) throws Exception {
+        return minioClient.getObject(GetObjectArgs.builder().bucket(bucketName).object(file.getFileName()).build());
+    }
 
+    public MediaFile uploadFile(MultipartFile file, String uploaderId, String purpose) {
+        try (InputStream input = file.getInputStream()) {
             // 2. Tạo tên file unique
             String originalFilename = file.getOriginalFilename();
             String extension = "";
@@ -53,30 +54,27 @@ public class MinioStorageService { // Tên Class giữ nguyên
                 extension = originalFilename.substring(originalFilename.lastIndexOf("."));
             }
             // Dùng UUID để tránh trùng tên
-            String fileName = UUID.randomUUID().toString() + extension;
+            String fileName = UUID.randomUUID().toString() + (extension.matches("[.][a-zA-Z0-9]{1,16}") ? extension : "");
 
             // 3. Upload file lên MinIO
             minioClient.putObject(
                     PutObjectArgs.builder()
                             .bucket(bucketName)
                             .object(fileName)
-                            .stream(file.getInputStream(), file.getSize(), -1)
+                            .stream(input, file.getSize(), -1)
                             .contentType(file.getContentType())
                             .build()
             );
 
-            // 4. Tạo Public URL vĩnh viễn (Không dùng Presigned URL)
-            // Format: https://api.chatify.asia/chatapp-files/filename.jpg
-            String publicUrl = String.format("%s/%s/%s", minioPublicUrl, bucketName, fileName);
+            String route = "AVATAR".equals(purpose) ? "avatars" : "chatapp-files";
+            String publicUrl = String.format("%s/%s/%s", minioPublicUrl, route, fileName);
 
-            System.out.println("✅ Uploaded: " + publicUrl);
-
-            // 5. Lưu thông tin vào Database
             MediaFile mediaFile = new MediaFile();
             mediaFile.setFileName(fileName); // UUID-based unique name
             mediaFile.setOriginalFileName(originalFilename); // Original name from user
             mediaFile.setContentType(file.getContentType());
             mediaFile.setSize(file.getSize());
+            mediaFile.setPurpose(purpose);
             mediaFile.setUrl(publicUrl);
             mediaFile.setUploaderId(uploaderId);
             mediaFile.setCreatedAt(LocalDateTime.now());
@@ -90,20 +88,4 @@ public class MinioStorageService { // Tên Class giữ nguyên
         }
     }
 
-    // Helper tạo chuỗi JSON Policy
-    private String buildPublicReadPolicy(String bucketName) {
-        return "{\n" +
-                "    \"Version\": \"2012-10-17\",\n" +
-                "    \"Statement\": [\n" +
-                "        {\n" +
-                "            \"Effect\": \"Allow\",\n" +
-                "            \"Principal\": {\n" +
-                "                \"AWS\": [\"*\"]\n" +
-                "            },\n" +
-                "            \"Action\": [\"s3:GetObject\"],\n" +
-                "            \"Resource\": [\"arn:aws:s3:::" + bucketName + "/*\"]\n" +
-                "        }\n" +
-                "    ]\n" +
-                "}";
-    }
 }

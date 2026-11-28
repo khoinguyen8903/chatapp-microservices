@@ -51,7 +51,7 @@ The file below must be the **exported architecture diagram** (layers: User → T
 Users reach the app from a browser (or mobile WebView). For public deployments, **Cloudflare Tunnel** can be the secure entry point, splitting **static assets** (UI) from **API and WebSocket** traffic.
 
 - **Frontend:** **Angular** is built and served by **Nginx** (Docker Compose typically exposes it on host port **3000**).
-- **API gateway:** **Spring Cloud Gateway** on **8080** routes REST and STOMP traffic. It enforces **JWT** on most routes; WebSockets can pass the token via query `?token=...` (see `AuthenticationFilter` in the gateway).
+- **API gateway:** **Spring Cloud Gateway** on **8080** routes REST and STOMP traffic. It authenticates REST requests. Chat Service verifies the Bearer token in the STOMP CONNECT frame.
 
 **Services behind the gateway:**
 
@@ -98,13 +98,11 @@ Images, env vars, and volumes: [docker-compose.yml](docker-compose.yml).
 
 ## Quick start (Docker)
 
-Set `JWT_SECRET` for Compose before starting the stack. Auth, Gateway and Friend use the same key. For a fresh local checkout, run this once from the repository root to generate a random key in a Git-ignored `.env` file.
+Set `JWT_SECRET`, `MINIO_ACCESS_KEY` and `MINIO_SECRET_KEY` in the process environment or the Git-ignored `.env`. Auth, Gateway, Chat and Friend share the JWT signing key. Supply the storage credentials for your existing MinIO installation when upgrading. For a fresh local checkout, this command generates all three values.
 
 ```bash
-node -e "require('node:fs').writeFileSync('.env', 'JWT_SECRET=' + require('node:crypto').randomBytes(32).toString('hex') + '\n', {flag:'wx'})"
+node -e "const key=()=>require('node:crypto').randomBytes(32).toString('hex'); require('node:fs').writeFileSync('.env', 'JWT_SECRET='+key()+'\nMINIO_ACCESS_KEY=chatify-local\nMINIO_SECRET_KEY='+key()+'\n',{flag:'wx'})"
 ```
-
-If you already have a `.env`, add `JWT_SECRET` to it. In deployment, supply the key through the environment. Rotate it across all three services together. Users will need to sign in again after rotation.
 
 ```bash
 docker compose up --build
@@ -160,17 +158,22 @@ Configured in [api-gateway/src/main/resources/application.yaml](api-gateway/src/
 | `/api/auth/**` | auth-service |
 | `/api/users/**` | auth-service (+ JWT) |
 | `/messages/**`, `/rooms/**` | chat-service (+ JWT for REST) |
-| `/ws/**` | chat-service (WebSocket; token in query or header) |
+| `/ws/**` | chat-service (SockJS, Bearer JWT on STOMP CONNECT) |
 | `/api/v1/media/**` | media-service (+ JWT) |
-| `/api/notifications/**` | notification-service |
+| `/api/notifications/token` | notification-service (+ JWT). Notification delivery is internal. |
 | `/api/friends/**` | friend-service (+ JWT) |
-| `/chatapp-files/**` | MinIO (public file access in current config; no `AuthenticationFilter` on this route) |
+| `/chatapp-files/{key}` | media-service. Bearer JWT and current membership in the room of a matching attachment |
+| `/avatars/**` | media-service. Public avatar images |
 
 ### Message history
 
 Send a Bearer token to `GET /messages/{senderId}/{recipientId}` through the gateway. Either participant can read a private conversation with the IDs in either order. For groups, pass the group chat ID as `recipientId`. Chat Service checks the caller against the stored membership before loading messages.
 
 A successful read returns a JSON array. Opening a new private chat returns `200 []` without creating a room. Missing or invalid tokens receive `401`. Authenticated callers outside the conversation receive `403`, including former group members.
+
+Search, media lists and context around a message resolve a room ID or the caller's peer to a stored room. Read receipts use the room on the stored message. Upload attachments to `POST /api/v1/media/upload`. Downloads use the same gateway path for existing and new files. Media checks the uploader, the message reference and current membership on each download. Objects without a matching record stay private. On startup Media removes the anonymous policy from the configured bucket, including existing objects. Deploy the storage and gateway changes together.
+
+Upload profile images to `POST /api/v1/media/avatar`. For older images the public legacy avatar route verifies the current profile and uploader, and serves the default image when the object also appears in chat or the association is missing.
 
 ### Public endpoints (no JWT on gateway)
 
@@ -180,7 +183,7 @@ For routes using the authentication filter, the following exact paths are treate
 - `/api/auth/login`
 - `/eureka`
 
-Other routes that use `AuthenticationFilter` expect a valid **Bearer** token (or WebSocket token query param).
+Other routes that use `AuthenticationFilter` expect a valid **Bearer** token.
 
 ### Representative REST entry points
 
@@ -204,7 +207,7 @@ Do not commit real secrets. Typical **variable names** (use your own values):
 
 | Area | Examples |
 |------|-----------|
-| Gateway / auth / friend | `JWT_SECRET`, `JWT_EXPIRATION_MS` |
+| Gateway / auth / chat / friend | `JWT_SECRET`, `JWT_EXPIRATION_MS` |
 | Auth DB | `SPRING_DATASOURCE_URL`, `SPRING_DATASOURCE_USERNAME`, `SPRING_DATASOURCE_PASSWORD`, `SERVER_PORT` |
 | Auth app | `APP_VERIFICATION_URL`, `APP_FRONTEND_URL`, `APP_BASE_URL`, `MAIL_USERNAME`, `MAIL_PASSWORD` |
 | Chat | `SPRING_DATA_MONGODB_URI`, `NOTIFICATION_SERVICE_URL`, `SERVER_PORT` |

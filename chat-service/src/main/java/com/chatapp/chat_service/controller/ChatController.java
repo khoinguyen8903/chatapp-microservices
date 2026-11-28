@@ -7,7 +7,6 @@ import com.chatapp.chat_service.dto.RoleActionRequest;
 import com.chatapp.chat_service.enums.MessageStatus;
 import com.chatapp.chat_service.enums.MessageType;
 import com.chatapp.chat_service.model.ChatMessage;
-import com.chatapp.chat_service.model.ChatNotification;
 import com.chatapp.chat_service.model.ChatRoom;
 import com.chatapp.chat_service.model.TypingMessage;
 import com.chatapp.chat_service.model.UserStatus;
@@ -20,17 +19,18 @@ import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.messaging.handler.annotation.MessageMapping;
 import org.springframework.messaging.handler.annotation.Payload;
-import org.springframework.messaging.simp.SimpMessageHeaderAccessor;
 import org.springframework.messaging.simp.SimpMessagingTemplate;
 import org.springframework.stereotype.Controller;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.socket.messaging.SessionDisconnectEvent;
 
+import java.security.Principal;
+import java.util.Date;
+import com.chatapp.chat_service.config.ChatPrincipal;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
-import java.util.stream.Collectors;
 
 @Controller
 public class ChatController {
@@ -42,76 +42,29 @@ public class ChatController {
 
     // 1. XỬ LÝ TIN NHẮN
     @MessageMapping("/chat")
-    public void processMessage(@Payload ChatMessage chatMessage, SimpMessageHeaderAccessor headerAccessor) {
-        try {
-            // [LOGIC CHUẨN] Lấy tên từ Session (Do WebSocketConfig đã lưu vào đây)
-            String senderName = "Người lạ";
+    public void processMessage(@Payload ChatMessage input, Principal principal) {
+        String sender = principal.getName();
+        ChatPrincipal user = (ChatPrincipal) principal;
+        String recipient = input.getRecipientId();
+        ChatRoomService.requireUserId(recipient);
+        Optional<ChatRoom> group = chatRoomService.findByChatId(recipient).filter(ChatRoom::isGroup);
+        String roomId = group.map(room -> ChatRoomService.requireMember(room, sender).getChatId())
+                .orElseGet(() -> chatRoomService.getChatRoomId(sender, recipient, true).orElseThrow());
+        if (input.getType() == null || input.getType() == MessageType.SYSTEM) throw ChatRoomService.forbidden();
+        ChatMessage message = ChatMessage.builder().senderId(sender).senderName(user.displayName())
+                .recipientId(recipient).chatId(roomId).type(input.getType()).content(input.getContent())
+                .fileName(input.getFileName()).replyToId(input.getReplyToId()).timestamp(new Date()).build();
+        ChatMessage saved = chatMessageService.save(message, user.displayName());
+        List<String> recipients = group.isPresent() ? chatRoomService.requireRoom(roomId, sender).getMemberIds()
+                : List.of(sender, recipient);
+        for (String member : recipients) sendRoomEvent("/topic/" + member, roomId, saved);
+    }
 
-            if (headerAccessor.getSessionAttributes() != null && headerAccessor.getSessionAttributes().containsKey("username")) {
-                senderName = (String) headerAccessor.getSessionAttributes().get("username");
-            }
-
-            System.out.println("📨 [ChatController] Xử lý tin nhắn từ: " + senderName + " (ID: " + chatMessage.getSenderId() + ")");
-
-            Optional<ChatRoom> groupRoom = chatRoomService.findByChatId(chatMessage.getRecipientId());
-
-            if (groupRoom.isPresent() && groupRoom.get().isGroup()) {
-                // --- GROUP CHAT ---
-                ChatRoom room = groupRoom.get();
-                chatMessage.setChatId(room.getChatId());
-                ChatMessage savedMsg = chatMessageService.save(chatMessage, senderName);
-
-                for (String memberId : room.getMemberIds()) {
-                    messagingTemplate.convertAndSend(
-                            "/topic/" + memberId,
-                            ChatNotification.builder()
-                                    .id(savedMsg.getId())
-                                    .senderId(savedMsg.getSenderId())
-                                    .senderName(senderName)
-                                    .recipientId(room.getChatId())
-                                    .chatId(room.getChatId())  // [CRITICAL] Explicit chatId for group
-                                    .content(savedMsg.getContent())
-                                    .fileName(savedMsg.getFileName()) // Include original filename
-                                    .type(savedMsg.getType())
-                                    .status(savedMsg.getStatus())
-                                    .replyToId(savedMsg.getReplyToId()) // [NEW] Include reply info
-                                    .messageStatus(savedMsg.getMessageStatus()) // [NEW] Include revoke status
-                                    .build()
-                    );
-                }
-            } else {
-                // --- 1-1 CHAT ---
-                // [FIXED] With unique ChatRoom model, only need to get chatId once
-                // The method internally sorts IDs, so chatId is always the same
-                Optional<String> chatId = chatRoomService.getChatRoomId(
-                        chatMessage.getSenderId(), chatMessage.getRecipientId(), true);
-
-                if (chatId.isPresent()) {
-                    chatMessage.setChatId(chatId.get());
-                }
-
-                ChatMessage savedMsg = chatMessageService.save(chatMessage, senderName);
-
-                ChatNotification notification = ChatNotification.builder()
-                        .id(savedMsg.getId())
-                        .senderId(savedMsg.getSenderId())
-                        .senderName(senderName)
-                        .recipientId(savedMsg.getRecipientId())
-                        .chatId(savedMsg.getChatId())  // [CRITICAL] Explicit chatId for 1-1
-                        .content(savedMsg.getContent())
-                        .fileName(savedMsg.getFileName()) // Include original filename
-                        .type(savedMsg.getType())
-                        .status(savedMsg.getStatus())
-                        .replyToId(savedMsg.getReplyToId()) // [NEW] Include reply info
-                        .messageStatus(savedMsg.getMessageStatus()) // [NEW] Include revoke status
-                        .build();
-
-                messagingTemplate.convertAndSend("/topic/" + chatMessage.getRecipientId(), notification);
-                messagingTemplate.convertAndSend("/topic/" + chatMessage.getSenderId(), notification);
-            }
-        } catch (Exception e) {
-            e.printStackTrace();
-        }
+    private void sendRoomEvent(String destination, String roomId, Object event) {
+        messagingTemplate.convertAndSend(destination, event, message -> {
+            var headers = org.springframework.messaging.support.MessageBuilder.fromMessage(message);
+            return headers.setHeader("chatRoomId", roomId).build();
+        });
     }
 
     /**
@@ -120,38 +73,11 @@ public class ChatController {
      * Backend broadcasts updated ChatMessage to: /topic/chat/{chatId}
      */
     @MessageMapping("/chat.react")
-    public void reactToMessage(@Payload ReactionRequest request) {
-        try {
-            System.out.println("❤️ [ChatController] React request received: " + request);
-
-            if (request == null ||
-                request.getMessageId() == null ||
-                request.getUserId() == null ||
-                request.getType() == null ||
-                request.getChatId() == null) {
-                System.out.println("⚠️ [ChatController] /chat.react missing fields");
-                return;
-            }
-
-            ChatMessage updated = chatMessageService.reactToMessage(
-                    request.getMessageId(),
-                    request.getUserId(),
-                    request.getType()
-            );
-
-            if (updated.getChatId() == null) {
-                System.out.println("⚠️ [ChatController] /chat.react updated message has null chatId: " + updated.getId());
-                return;
-            }
-
-            // Broadcast to requested room topic (and fallback to message.chatId if needed)
-            String chatId = request.getChatId() != null ? request.getChatId() : updated.getChatId();
-            System.out.println("✅ [ChatController] Reaction saved. Broadcasting to: /topic/chat/" + request.getChatId());
-            messagingTemplate.convertAndSend("/topic/chat/" + chatId, updated);
-        } catch (Exception e) {
-            System.err.println("❌ [ChatController] Error in reactToMessage: " + e.getMessage());
-            e.printStackTrace();
-        }
+    public void reactToMessage(@Payload ReactionRequest request, Principal user) {
+        String room = chatRoomService.resolveRoom(request.getChatId(), user.getName()).getChatId();
+        chatMessageService.requireMessage(request.getMessageId(), room, user.getName());
+        ChatMessage updated = chatMessageService.reactToMessage(request.getMessageId(), user.getName(), request.getType());
+        messagingTemplate.convertAndSend("/topic/chat/" + room, updated);
     }
 
     /**
@@ -160,99 +86,50 @@ public class ChatController {
      * Backend broadcasts updated message with messageStatus = 'REVOKED' to: /topic/chat/{chatId}
      */
     @MessageMapping("/chat.revoke")
-    public void revokeMessage(@Payload Map<String, String> payload) {
-        try {
-            String messageId = payload.get("messageId");
-            String chatId = payload.get("chatId");
-            
-            System.out.println("🚫 [ChatController] Revoke request - MessageId: " + messageId + ", ChatId: " + chatId);
+    public void revokeMessage(@Payload Map<String, String> payload, Principal user) {
+        String chatId = chatRoomService.resolveRoom(payload.get("chatId"), user.getName()).getChatId();
+        ChatMessage original = chatMessageService.requireMessage(payload.get("messageId"), chatId, user.getName());
+        ChatRoomService.requireSameUser(user.getName(), original.getSenderId());
+        ChatMessage revokedMessage = chatMessageService.revokeMessage(original.getId());
+        if (revokedMessage == null) return;
+        messagingTemplate.convertAndSend("/topic/chat/" + chatId, revokedMessage);
+        Map<String, Object> update = new java.util.HashMap<>();
+        update.put("eventType", "MESSAGE_UPDATE");
+        update.put("id", revokedMessage.getId());
+        update.put("chatId", chatId);
+        update.put("senderId", revokedMessage.getSenderId());
+        update.put("recipientId", revokedMessage.getRecipientId());
+        update.put("timestamp", revokedMessage.getTimestamp());
+        update.put("messageStatus", revokedMessage.getMessageStatus());
+        ChatRoom room = chatRoomService.requireRoom(chatId, user.getName());
+        List<String> members = room.isGroup() ? room.getMemberIds() : List.of(room.getSenderId(), room.getRecipientId());
+        for (String member : members) sendRoomEvent("/topic/" + member, chatId, update);
+    }
 
-            if (messageId == null || chatId == null) {
-                System.out.println("⚠️ [ChatController] /chat.revoke missing fields");
-                return;
-            }
-
-            // Update message status to REVOKED
-            ChatMessage revokedMessage = chatMessageService.revokeMessage(messageId);
-            
-            if (revokedMessage == null) {
-                System.out.println("⚠️ [ChatController] Message not found: " + messageId);
-                return;
-            }
-
-            // Broadcast the revoked message to all users in the chat room
-            System.out.println("✅ [ChatController] Message revoked. Broadcasting to: /topic/chat/" + chatId);
-            messagingTemplate.convertAndSend("/topic/chat/" + chatId, revokedMessage);
-
-            // Also push a lightweight MESSAGE_UPDATE event to each user's personal topic,
-            // so sidebars update even if users are NOT currently subscribed to /topic/chat/{chatId}.
-            try {
-                Map<String, Object> updatePayload = new java.util.HashMap<>();
-                updatePayload.put("eventType", "MESSAGE_UPDATE");
-                updatePayload.put("id", revokedMessage.getId());
-                updatePayload.put("chatId", revokedMessage.getChatId());
-                updatePayload.put("senderId", revokedMessage.getSenderId());
-                updatePayload.put("recipientId", revokedMessage.getRecipientId());
-                updatePayload.put("content", revokedMessage.getContent());
-                updatePayload.put("fileName", revokedMessage.getFileName());
-                updatePayload.put("timestamp", revokedMessage.getTimestamp());
-                updatePayload.put("type", revokedMessage.getType());
-                updatePayload.put("status", revokedMessage.getStatus());
-                updatePayload.put("reactions", revokedMessage.getReactions());
-                updatePayload.put("replyToId", revokedMessage.getReplyToId());
-                updatePayload.put("messageStatus", revokedMessage.getMessageStatus());
-
-                Optional<ChatRoom> roomOpt = chatRoomService.findByChatId(chatId);
-                if (roomOpt.isPresent() && roomOpt.get().getMemberIds() != null && !roomOpt.get().getMemberIds().isEmpty()) {
-                    for (String memberId : roomOpt.get().getMemberIds()) {
-                        if (memberId == null || memberId.isBlank()) continue;
-                        messagingTemplate.convertAndSend("/topic/" + memberId, updatePayload);
-                    }
-                } else {
-                    // Fallback: at least notify sender & recipient (1-1)
-                    if (revokedMessage.getSenderId() != null) {
-                        messagingTemplate.convertAndSend("/topic/" + revokedMessage.getSenderId(), updatePayload);
-                    }
-                    if (revokedMessage.getRecipientId() != null) {
-                        messagingTemplate.convertAndSend("/topic/" + revokedMessage.getRecipientId(), updatePayload);
-                    }
-                }
-            } catch (Exception e) {
-                System.err.println("❌ [ChatController] Failed to broadcast MESSAGE_UPDATE: " + e.getMessage());
-            }
-            
-        } catch (Exception e) {
-            System.err.println("❌ [ChatController] Error in revokeMessage: " + e.getMessage());
-            e.printStackTrace();
-        }
+    @org.springframework.messaging.handler.annotation.MessageExceptionHandler(org.springframework.web.server.ResponseStatusException.class)
+    public void denySend(Principal user) {
+        messagingTemplate.convertAndSend("/topic/" + user.getName(), Map.of("eventType", "FORBIDDEN"));
     }
 
     // 2. KHI NGƯỜI DÙNG KẾT NỐI (User Online)
     @MessageMapping("/user.addUser")
-    public void addUser(@Payload String userId, SimpMessageHeaderAccessor headerAccessor) {
-        String senderName = "Người lạ";
-
-        // Lấy tên từ Session (Đã được HandshakeInterceptor xử lý)
-        if (headerAccessor.getSessionAttributes() != null && headerAccessor.getSessionAttributes().containsKey("username")) {
-            senderName = (String) headerAccessor.getSessionAttributes().get("username");
-        }
-
-        // Lưu UserId vào session để dùng khi disconnect
-        if (headerAccessor.getSessionAttributes() != null) {
-            headerAccessor.getSessionAttributes().put("userId", userId);
-        }
-
+    public void addUser(Principal principal) {
+        String userId = principal.getName();
         userStatusService.saveUserOnline(userId);
-        messagingTemplate.convertAndSend("/topic/status/" + userId,
-                Map.of("status", "ONLINE", "userId", userId));
+        publishPresence(userId, Map.of("status", "ONLINE", "userId", userId));
+    }
 
-        System.out.println("✅ User Connected: " + userId + " | Name: " + senderName);
+    private void publishPresence(String userId, Map<String, Object> status) {
+        for (ChatRoom room : chatRoomService.privateRoomsFor(userId)) {
+            String peer = userId.equals(room.getSenderId()) ? room.getRecipientId() : room.getSenderId();
+            sendRoomEvent("/topic/presence/" + peer, room.getChatId(), status);
+        }
     }
 
     // --- CÁC PHẦN DƯỚI GIỮ NGUYÊN ---
 
     @MessageMapping("/status")
-    public void processStatus(@Payload Map<String, String> payload) {
+    public void processStatus(@Payload Map<String, String> payload, Principal user) {
         try {
             String senderId = payload.get("senderId");
             String recipientId = payload.get("recipientId");
@@ -262,9 +139,9 @@ public class ChatController {
             System.out.println("📡 [ChatController] WebSocket /status - Sender: " + senderId + 
                                ", Recipient: " + recipientId + ", Status: " + status);
 
-            List<ChatMessage> updatedMessages = chatMessageService.updateStatuses(senderId, recipientId, status);
+            long updatedCount = chatMessageService.updateStatuses(senderId, recipientId, status, user.getName());
             
-            System.out.println("✅ [ChatController] WebSocket updated " + updatedMessages.size() + " messages");
+            System.out.println("✅ [ChatController] WebSocket updated " + updatedCount + " messages");
 
             // Notify the sender that their messages were seen
             messagingTemplate.convertAndSend("/topic/" + senderId, Map.of(
@@ -274,6 +151,8 @@ public class ChatController {
             ));
             
             System.out.println("📤 [ChatController] Sent STATUS_UPDATE to /topic/" + senderId);
+        } catch (org.springframework.web.server.ResponseStatusException denied) {
+            throw denied;
         } catch (Exception e) {
             System.err.println("❌ [ChatController] Error in processStatus: " + e.getMessage());
             e.printStackTrace();
@@ -281,9 +160,8 @@ public class ChatController {
     }
 
     @PostMapping("/rooms/group")
-    public ResponseEntity<ChatRoom> createGroup(@RequestBody Map<String, Object> payload) {
+    public ResponseEntity<ChatRoom> createGroup(@RequestBody Map<String, Object> payload, @RequestHeader("X-User-Id") String adminId) {
         String groupName = (String) payload.get("groupName");
-        String adminId = (String) payload.get("adminId");
         Object rawMemberIds = payload.get("memberIds");
         List<String> memberIds = new java.util.ArrayList<>();
         if (rawMemberIds instanceof List<?> list) {
@@ -302,20 +180,22 @@ public class ChatController {
         // Notify all group members
         for (String memberId : groupRoom.getMemberIds()) {
             System.out.println("📢 [ChatController] Sending ROOM_ADDED event to user: " + memberId);
-            messagingTemplate.convertAndSend("/topic/" + memberId, roomAddedEvent);
+            sendRoomEvent("/topic/" + memberId, groupRoom.getChatId(), roomAddedEvent);
         }
         
         return ResponseEntity.ok(groupRoom);
     }
 
     @MessageMapping("/typing")
-    public void processTyping(@Payload TypingMessage typingMessage) {
+    public void processTyping(@Payload TypingMessage typingMessage, Principal user) {
+        typingMessage.setSenderId(user.getName());
+        ChatRoomService.requireUserId(typingMessage.getRecipientId());
         Optional<ChatRoom> groupRoom = chatRoomService.findByChatId(typingMessage.getRecipientId());
         if (groupRoom.isPresent() && groupRoom.get().isGroup()) {
-            ChatRoom room = groupRoom.get();
+            ChatRoom room = ChatRoomService.requireMember(groupRoom.get(), user.getName());
             for (String memberId : room.getMemberIds()) {
                 if (!memberId.equals(typingMessage.getSenderId())) {
-                    messagingTemplate.convertAndSend("/topic/" + memberId, typingMessage);
+                    sendRoomEvent("/topic/" + memberId, room.getChatId(), typingMessage);
                 }
             }
         } else {
@@ -325,22 +205,18 @@ public class ChatController {
 
     @EventListener
     public void handleWebSocketDisconnectListener(SessionDisconnectEvent event) {
-        SimpMessageHeaderAccessor headers = SimpMessageHeaderAccessor.wrap(event.getMessage());
-        String userId = null;
-        if(headers.getSessionAttributes() != null) {
-            userId = (String) headers.getSessionAttributes().get("userId");
-        }
-
+        String userId = event.getUser() == null ? null : event.getUser().getName();
         if (userId != null) {
             System.out.println("User Disconnected: " + userId);
             userStatusService.saveUserOffline(userId);
-            messagingTemplate.convertAndSend("/topic/status/" + userId,
+            publishPresence(userId,
                     Map.of("status", "OFFLINE", "userId", userId, "lastSeen", new java.util.Date()));
         }
     }
 
     @GetMapping("/rooms/status/{userId}")
-    public ResponseEntity<UserStatus> getUserStatus(@PathVariable String userId) {
+    public ResponseEntity<UserStatus> getUserStatus(@PathVariable String userId, @RequestHeader("X-User-Id") String caller) {
+        if (!caller.equals(userId)) chatRoomService.resolveRoom(userId, caller);
         return ResponseEntity.ok(userStatusService.getUserStatus(userId));
     }
 
@@ -352,7 +228,8 @@ public class ChatController {
     }
 
     @GetMapping("/rooms/{userId}")
-    public ResponseEntity<List<ChatRoom>> getChatRooms(@PathVariable String userId) {
+    public ResponseEntity<List<ChatRoom>> getChatRooms(@PathVariable String userId, @RequestHeader("X-User-Id") String caller) {
+        ChatRoomService.requireSameUser(caller, userId);
         try {
             List<ChatRoom> rooms = chatRoomService.getChatRooms(userId);
             return ResponseEntity.ok(rooms);
@@ -377,15 +254,15 @@ public class ChatController {
     @PostMapping("/messages/mark-read/{senderId}/{recipientId}")
     public ResponseEntity<Map<String, Object>> markMessagesAsRead(
             @PathVariable String senderId,
-            @PathVariable String recipientId) {
+            @PathVariable String recipientId, @RequestHeader("X-User-Id") String caller) {
         try {
             System.out.println("📖 [ChatController] HTTP Mark as Read - Sender: " + senderId + ", Recipient: " + recipientId);
             
             // Update message statuses in database
-            List<ChatMessage> updatedMessages = chatMessageService.updateStatuses(
-                    senderId, recipientId, MessageStatus.SEEN);
+            long updatedCount = chatMessageService.updateStatuses(
+                    senderId, recipientId, MessageStatus.SEEN, caller);
             
-            System.out.println("✅ [ChatController] Marked " + updatedMessages.size() + " messages as SEEN");
+            System.out.println("✅ [ChatController] Marked " + updatedCount + " messages as SEEN");
             
             // Send WebSocket notification to the message sender(s) so they see the read status
             // For 1-1 chat: notify the partner that their messages were read
@@ -398,9 +275,11 @@ public class ChatController {
             
             return ResponseEntity.ok(Map.of(
                     "success", true,
-                    "updatedCount", updatedMessages.size(),
+                    "updatedCount", updatedCount,
                     "message", "Messages marked as read successfully"
             ));
+        } catch (org.springframework.web.server.ResponseStatusException denied) {
+            throw denied;
         } catch (Exception e) {
             System.err.println("❌ [ChatController] Error marking messages as read: " + e.getMessage());
             e.printStackTrace();
@@ -419,7 +298,9 @@ public class ChatController {
     @PostMapping("/messages/delete/{messageId}/{userId}")
     public ResponseEntity<Map<String, Object>> deleteMessageForMe(
             @PathVariable String messageId,
-            @PathVariable String userId) {
+            @PathVariable String userId, @RequestHeader("X-User-Id") String caller) {
+        ChatRoomService.requireSameUser(caller, userId);
+        chatMessageService.requireMessage(messageId, null, caller);
         try {
             System.out.println("🗑️ [ChatController] Delete for me - MessageId: " + messageId + ", UserId: " + userId);
             
@@ -448,135 +329,24 @@ public class ChatController {
         }
     }
 
-    /**
-     * [UTILITY] One-time migration endpoint to fix old messages with null status
-     * This can be called once to fix all existing messages in the database
-     * Should be protected in production (add authentication)
-     */
-    @PostMapping("/messages/fix-null-status")
-    public ResponseEntity<Map<String, Object>> fixNullMessageStatus() {
-        try {
-            System.out.println("🔧 [ChatController] Starting migration to fix null message statuses...");
-            
-            List<ChatMessage> allMessages = chatMessageService.findAll();
-            System.out.println("📊 [ChatController] Found " + allMessages.size() + " total messages");
-            
-            long nullStatusCount = allMessages.stream().filter(msg -> msg.getStatus() == null).count();
-            System.out.println("⚠️ [ChatController] Messages with null status: " + nullStatusCount);
-            
-            if (nullStatusCount > 0) {
-                List<ChatMessage> fixedMessages = chatMessageService.fixMessagesWithNullStatus();
-                System.out.println("✅ [ChatController] Fixed " + fixedMessages.size() + " messages");
-                
-                return ResponseEntity.ok(Map.of(
-                        "success", true,
-                        "totalMessages", allMessages.size(),
-                        "fixedCount", fixedMessages.size(),
-                        "message", "Successfully fixed messages with null status"
-                ));
-            } else {
-                return ResponseEntity.ok(Map.of(
-                        "success", true,
-                        "totalMessages", allMessages.size(),
-                        "fixedCount", 0,
-                        "message", "No messages with null status found"
-                ));
-            }
-        } catch (Exception e) {
-            System.err.println("❌ [ChatController] Error fixing null status: " + e.getMessage());
-            e.printStackTrace();
-            return ResponseEntity.status(500).body(Map.of(
-                    "success", false,
-                    "error", e.getMessage()
-            ));
-        }
-    }
-
-    // =============================================
-    // MEDIA & FILES API
-    // =============================================
-
-    /**
-     * Get media/files from a chat conversation.
-     * @param chatId - The chat room ID or partner ID
-     * @param types - Comma-separated list of types: IMAGE, VIDEO, FILE, AUDIO
-     */
     @GetMapping("/messages/{chatId}/media")
-    public ResponseEntity<List<ChatMessage>> getMediaMessages(
-            @PathVariable String chatId,
-            @RequestParam(defaultValue = "IMAGE,VIDEO") String types) {
-        try {
-            System.out.println("📸 [ChatController] Getting media for chatId: " + chatId + ", types: " + types);
-            
-            List<MessageType> messageTypes = Arrays.stream(types.split(","))
-                    .map(String::trim)
-                    .map(MessageType::valueOf)
-                    .collect(Collectors.toList());
-            
-            List<ChatMessage> media = chatMessageService.findMediaByChat(chatId, messageTypes);
-            
-            System.out.println("✅ [ChatController] Found " + media.size() + " media items");
-            return ResponseEntity.ok(media);
-        } catch (Exception e) {
-            System.err.println("❌ [ChatController] Error getting media: " + e.getMessage());
-            e.printStackTrace();
-            return ResponseEntity.ok(new java.util.ArrayList<>());
-        }
+    public ResponseEntity<List<ChatMessage>> getMediaMessages(@PathVariable String chatId,
+            @RequestParam(defaultValue = "IMAGE,VIDEO") String types, @RequestHeader("X-User-Id") String caller) {
+        List<MessageType> filters = Arrays.stream(types.split(",")).map(String::trim).map(MessageType::valueOf).toList();
+        return ResponseEntity.ok(chatMessageService.findMediaByChat(chatId, filters, caller));
     }
 
-    // =============================================
-    // SEARCH IN CONVERSATION API
-    // =============================================
-
-    /**
-     * Search messages in a conversation.
-     * @param chatId - The chat room ID or partner ID
-     * @param keyword - Search keyword
-     */
     @GetMapping("/messages/{chatId}/search")
-    public ResponseEntity<List<ChatMessage>> searchMessages(
-            @PathVariable String chatId,
-            @RequestParam String keyword) {
-        try {
-            System.out.println("🔍 [ChatController] Searching in chatId: " + chatId + ", keyword: " + keyword);
-            
-            List<ChatMessage> results = chatMessageService.searchMessagesInChat(chatId, keyword);
-            
-            System.out.println("✅ [ChatController] Found " + results.size() + " search results");
-            return ResponseEntity.ok(results);
-        } catch (Exception e) {
-            System.err.println("❌ [ChatController] Error searching messages: " + e.getMessage());
-            e.printStackTrace();
-            return ResponseEntity.ok(new java.util.ArrayList<>());
-        }
+    public ResponseEntity<List<ChatMessage>> searchMessages(@PathVariable String chatId,
+            @RequestParam String keyword, @RequestHeader("X-User-Id") String caller) {
+        return ResponseEntity.ok(chatMessageService.searchMessagesInChat(chatId, keyword, caller));
     }
 
-    /**
-     * Get messages around a specific message (for search navigation).
-     * @param chatId - The chat room ID or partner ID
-     * @param messageId - The target message ID
-     * @param before - Number of messages before the target (default: 20)
-     * @param after - Number of messages after the target (default: 20)
-     */
     @GetMapping("/messages/{chatId}/around/{messageId}")
-    public ResponseEntity<List<ChatMessage>> getMessagesAround(
-            @PathVariable String chatId,
-            @PathVariable String messageId,
-            @RequestParam(defaultValue = "20") int before,
-            @RequestParam(defaultValue = "20") int after) {
-        try {
-            System.out.println("🎯 [ChatController] Getting messages around messageId: " + messageId + 
-                              " in chatId: " + chatId + ", before: " + before + ", after: " + after);
-            
-            List<ChatMessage> messagesAround = chatMessageService.findMessagesAround(chatId, messageId, before, after);
-            
-            System.out.println("✅ [ChatController] Found " + messagesAround.size() + " messages around target");
-            return ResponseEntity.ok(messagesAround);
-        } catch (Exception e) {
-            System.err.println("❌ [ChatController] Error getting messages around: " + e.getMessage());
-            e.printStackTrace();
-            return ResponseEntity.ok(new java.util.ArrayList<>());
-        }
+    public ResponseEntity<List<ChatMessage>> getMessagesAround(@PathVariable String chatId,
+            @PathVariable String messageId, @RequestParam(defaultValue = "20") int before,
+            @RequestParam(defaultValue = "20") int after, @RequestHeader("X-User-Id") String caller) {
+        return ResponseEntity.ok(chatMessageService.findMessagesAround(chatId, messageId, before, after, caller));
     }
 
     // =============================================
@@ -589,7 +359,9 @@ public class ChatController {
     @GetMapping("/rooms/{roomId}/mute/{userId}")
     public ResponseEntity<Map<String, Object>> getMuteStatus(
             @PathVariable String roomId,
-            @PathVariable String userId) {
+            @PathVariable String userId, @RequestHeader("X-User-Id") String caller) {
+        ChatRoomService.requireSameUser(caller, userId);
+        chatRoomService.resolveRoom(roomId, caller);
         try {
             boolean muted = chatRoomService.isMuted(roomId, userId);
             return ResponseEntity.ok(Map.of("muted", muted));
@@ -604,7 +376,9 @@ public class ChatController {
     @PutMapping("/rooms/{roomId}/mute")
     public ResponseEntity<Map<String, Object>> toggleMute(
             @PathVariable String roomId,
-            @RequestBody Map<String, String> body) {
+            @RequestBody Map<String, String> body, @RequestHeader("X-User-Id") String caller) {
+        ChatRoomService.requireSameUser(caller, body.get("userId"));
+        chatRoomService.resolveRoom(roomId, caller);
         try {
             String userId = body.get("userId");
             if (userId == null || userId.isBlank()) {
@@ -641,7 +415,8 @@ public class ChatController {
      * @param groupId - The group chatId
      */
     @GetMapping("/rooms/group/{groupId}/members")
-    public ResponseEntity<List<Map<String, Object>>> getGroupMembers(@PathVariable String groupId) {
+    public ResponseEntity<List<Map<String, Object>>> getGroupMembers(@PathVariable String groupId, @RequestHeader("X-User-Id") String caller) {
+        chatRoomService.requireRoom(groupId, caller);
         try {
             System.out.println("👥 [ChatController] Getting members for group: " + groupId);
             
@@ -670,7 +445,8 @@ public class ChatController {
     public ResponseEntity<Map<String, Object>> updateRole(
             @PathVariable("id") String roomId,
             @RequestBody RoleActionRequest request,
-            @RequestHeader(value = "X-User-Id", required = false) String currentUserId) {
+            @RequestHeader("X-User-Id") String currentUserId) {
+        chatRoomService.requireRoom(roomId, currentUserId);
         try {
             if (currentUserId == null || currentUserId.isBlank()) {
                 return ResponseEntity.badRequest().body(Map.of(
@@ -694,6 +470,8 @@ public class ChatController {
                     "message", "Role updated successfully",
                     "room", updatedRoom
             ));
+        } catch (org.springframework.web.server.ResponseStatusException e) {
+            throw e;
         } catch (RuntimeException e) {
             System.err.println("❌ [ChatController] Error updating role: " + e.getMessage());
             return ResponseEntity.badRequest().body(Map.of(
@@ -720,7 +498,8 @@ public class ChatController {
     public ResponseEntity<Map<String, Object>> kickMember(
             @PathVariable("id") String roomId,
             @RequestBody KickMemberRequest request,
-            @RequestHeader(value = "X-User-Id", required = false) String currentUserId) {
+            @RequestHeader("X-User-Id") String currentUserId) {
+        chatRoomService.requireRoom(roomId, currentUserId);
         try {
             if (currentUserId == null || currentUserId.isBlank()) {
                 return ResponseEntity.badRequest().body(Map.of(
@@ -765,12 +544,13 @@ public class ChatController {
             // Notify all remaining members via their personal topics
             if (updatedRoom.getMemberIds() != null) {
                 for (String memberId : updatedRoom.getMemberIds()) {
-                    messagingTemplate.convertAndSend("/topic/" + memberId, kickEvent);
+                    sendRoomEvent("/topic/" + memberId, roomId, kickEvent);
                 }
             }
 
             // Notify the kicked user (even if they're no longer in memberIds)
-            messagingTemplate.convertAndSend("/topic/" + request.getTargetUserId(), kickEvent);
+            messagingTemplate.convertAndSend("/topic/" + request.getTargetUserId(), Map.of(
+                    "type", "MEMBER_REMOVED", "roomId", roomId, "kickedUserId", request.getTargetUserId()));
 
             return ResponseEntity.ok(Map.of(
                     "success", true,
@@ -779,6 +559,8 @@ public class ChatController {
                     "personalMessage", personalMessage != null ? personalMessage : Map.of(),
                     "publicMessage", publicMessage != null ? publicMessage : Map.of()
             ));
+        } catch (org.springframework.web.server.ResponseStatusException e) {
+            throw e;
         } catch (RuntimeException e) {
             System.err.println("❌ [ChatController] Error kicking member: " + e.getMessage());
             return ResponseEntity.badRequest().body(Map.of(
@@ -803,7 +585,8 @@ public class ChatController {
     @PutMapping("/rooms/{id}/leave")
     public ResponseEntity<Map<String, Object>> leaveGroup(
             @PathVariable("id") String roomId,
-            @RequestHeader(value = "X-User-Id", required = false) String userId) {
+            @RequestHeader("X-User-Id") String userId) {
+        chatRoomService.requireRoom(roomId, userId);
         try {
             if (userId == null || userId.isBlank()) {
                 return ResponseEntity.badRequest().body(Map.of(
@@ -839,7 +622,7 @@ public class ChatController {
             // Notify remaining members via their personal topics
             if (updatedRoom.getMemberIds() != null) {
                 for (String memberId : updatedRoom.getMemberIds()) {
-                    messagingTemplate.convertAndSend("/topic/" + memberId, leaveEvent);
+                    sendRoomEvent("/topic/" + memberId, roomId, leaveEvent);
                 }
             }
 
@@ -849,6 +632,8 @@ public class ChatController {
                     "room", updatedRoom,
                     "systemMessage", systemMessage != null ? systemMessage : Map.of()
             ));
+        } catch (org.springframework.web.server.ResponseStatusException e) {
+            throw e;
         } catch (RuntimeException e) {
             System.err.println("❌ [ChatController] Error leaving group: " + e.getMessage());
             return ResponseEntity.badRequest().body(Map.of(
@@ -873,7 +658,8 @@ public class ChatController {
     @DeleteMapping("/rooms/{id}")
     public ResponseEntity<Map<String, Object>> deleteGroup(
             @PathVariable("id") String roomId,
-            @RequestHeader(value = "X-User-Id", required = false) String userId) {
+            @RequestHeader("X-User-Id") String userId) {
+        chatRoomService.requireRoom(roomId, userId);
         try {
             if (userId == null || userId.isBlank()) {
                 return ResponseEntity.badRequest().body(Map.of(
@@ -906,6 +692,8 @@ public class ChatController {
                     "success", true,
                     "message", "Group deleted successfully"
             ));
+        } catch (org.springframework.web.server.ResponseStatusException e) {
+            throw e;
         } catch (RuntimeException e) {
             System.err.println("❌ [ChatController] Error deleting group: " + e.getMessage());
             return ResponseEntity.badRequest().body(Map.of(
@@ -932,7 +720,8 @@ public class ChatController {
     public ResponseEntity<Map<String, Object>> addMembers(
             @PathVariable("id") String roomId,
             @RequestBody AddMembersRequest request,
-            @RequestHeader(value = "X-User-Id", required = false) String currentUserId) {
+            @RequestHeader("X-User-Id") String currentUserId) {
+        chatRoomService.requireRoom(roomId, currentUserId);
         try {
             if (currentUserId == null || currentUserId.isBlank()) {
                 return ResponseEntity.badRequest().body(Map.of(
@@ -979,7 +768,7 @@ public class ChatController {
             if (updatedRoom.getMemberIds() != null) {
                 for (String memberId : updatedRoom.getMemberIds()) {
                     if (!addedUserIds.contains(memberId)) {
-                        messagingTemplate.convertAndSend("/topic/" + memberId, addEvent);
+                        sendRoomEvent("/topic/" + memberId, roomId, addEvent);
                     }
                 }
             }
@@ -989,7 +778,7 @@ public class ChatController {
                 Map<String, Object> newMemberEvent = new java.util.HashMap<>();
                 newMemberEvent.put("type", "ROOM_ADDED");
                 newMemberEvent.put("room", updatedRoom);
-                messagingTemplate.convertAndSend("/topic/" + newUserId, newMemberEvent);
+                sendRoomEvent("/topic/" + newUserId, roomId, newMemberEvent);
             }
 
             return ResponseEntity.ok(Map.of(
@@ -999,6 +788,8 @@ public class ChatController {
                     "systemMessage", systemMessage != null ? systemMessage : Map.of(),
                     "addedUserIds", addedUserIds
             ));
+        } catch (org.springframework.web.server.ResponseStatusException e) {
+            throw e;
         } catch (RuntimeException e) {
             System.err.println("❌ [ChatController] Error adding members: " + e.getMessage());
             return ResponseEntity.badRequest().body(Map.of(
@@ -1026,7 +817,7 @@ public class ChatController {
             @RequestHeader("X-User-Id") String requestUserId) {
 
         try {
-            ChatMessage message = chatMessageService.findById(messageId);
+            ChatMessage message = chatMessageService.requireMessage(messageId, null, requestUserId);
 
             // Get read receipts
             List<String> readBy = message.getReadBy();
@@ -1039,6 +830,8 @@ public class ChatController {
                     "readBy", readBy,
                     "readCount", readBy.size()
             ));
+        } catch (org.springframework.web.server.ResponseStatusException denied) {
+            throw denied;
         } catch (Exception e) {
             System.err.println("❌ [ChatController] Error getting read receipts: " + e.getMessage());
             e.printStackTrace();
@@ -1063,7 +856,7 @@ public class ChatController {
             
             if (room.getMemberIds() != null) {
                 for (String memberId : room.getMemberIds()) {
-                    messagingTemplate.convertAndSend("/topic/" + memberId, updateEvent);
+                    sendRoomEvent("/topic/" + memberId, roomId, updateEvent);
                 }
             }
             

@@ -9,7 +9,8 @@ import org.springframework.messaging.handler.annotation.Payload;
 import org.springframework.messaging.simp.SimpMessagingTemplate;
 import org.springframework.stereotype.Controller;
 
-import java.util.Optional;
+import com.chatapp.chat_service.config.ChatPrincipal;
+import java.security.Principal;
 
 @Controller
 public class CallController {
@@ -19,28 +20,28 @@ public class CallController {
 
     // Frontend sẽ gửi tín hiệu vào: /app/call
     @MessageMapping("/call")
-    public void handleCallSignal(@Payload CallMessage message) {
+    public void handleCallSignal(@Payload CallMessage message, Principal user) {
+        message.setSenderId(user.getName());
+        message.setSenderName(((ChatPrincipal) user).displayName());
+        ChatRoomService.requireUserId(message.getRecipientId());
 
         // --- LOGIC GỌI NHÓM (GROUP CALL) ---
-        if (message.isGroup()) {
-            Optional<ChatRoom> groupRoom = chatRoomService.findByChatId(message.getRecipientId());
-
-            if (groupRoom.isPresent()) {
-                ChatRoom room = groupRoom.get();
-                // Gửi tín hiệu cho TẤT CẢ thành viên trong nhóm (Trừ người gửi)
-                for (String memberId : room.getMemberIds()) {
-                    if (!memberId.equals(message.getSenderId())) {
-                        messagingTemplate.convertAndSend(
-                                "/topic/call/" + memberId,
-                                message
-                        );
-                    }
+        var group = chatRoomService.findByChatId(message.getRecipientId()).filter(ChatRoom::isGroup);
+        if (group.isPresent()) {
+            ChatRoom room = ChatRoomService.requireMember(group.get(), user.getName());
+            message.setGroup(true);
+            for (String memberId : room.getMemberIds()) {
+                if (!memberId.equals(user.getName())) {
+                    messagingTemplate.convertAndSend("/topic/call/" + memberId, message,
+                            outbound -> org.springframework.messaging.support.MessageBuilder.fromMessage(outbound)
+                                    .setHeader("chatRoomId", room.getChatId()).build());
                 }
             }
         }
 
         // --- LOGIC GỌI 1-1 (P2P) ---
         else {
+            if (message.isGroup()) throw ChatRoomService.forbidden();
             // Chuyển tiếp thẳng tín hiệu đến người nhận
             // Người nhận lắng nghe tại: /topic/call/{userId}
             messagingTemplate.convertAndSend(

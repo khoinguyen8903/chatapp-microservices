@@ -3,7 +3,7 @@ package com.chatapp.chat_service;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.test.context.SpringBootTest;
 
-@SpringBootTest
+@SpringBootTest(properties = "JWT_SECRET=local-signing-key-used-only-for-context-tests")
 class ChatServiceApplicationTests {
 
 	@Test

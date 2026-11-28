@@ -41,16 +41,8 @@ public class AuthenticationFilter extends AbstractGatewayFilterFactory<Authentic
                         authHeader = rawHeader.substring(7);
                     }
                 }
-                // 2. [FIX QUAN TRỌNG] Nếu không có Header, tìm trong Query Param (Dành cho WebSocket)
-                // URL sẽ dạng: ws://.../ws?token=eyJhbGci...
-                else if (exchange.getRequest().getQueryParams().containsKey("token")) {
-                    authHeader = exchange.getRequest().getQueryParams().getFirst("token");
-                    // System.out.println("🔍 [GATEWAY] Found Token in Query Param for WebSocket");
-                }
-
-                // Nếu tìm cả 2 nơi đều không thấy -> Lỗi
                 if (authHeader == null) {
-                    return onError(exchange, "Missing Authorization (Header or Query Param)", HttpStatus.UNAUTHORIZED);
+                    return onError(exchange, "Missing Authorization header", HttpStatus.UNAUTHORIZED);
                 }
 
                 try {
@@ -71,7 +63,7 @@ public class AuthenticationFilter extends AbstractGatewayFilterFactory<Authentic
                     // Chat Service sẽ đọc header này trong lúc Handshake
                     ServerHttpRequest request = exchange.getRequest().mutate()
                             .headers(headers -> headers.set("X-User-Id", userId))
-                            .header("X-User-Name", username)
+                            .headers(headers -> headers.set("X-User-Name", username))
                             .build();
 
                     ServerWebExchange mutatedExchange = exchange.mutate().request(request).build();

@@ -30,6 +30,7 @@ public class MediaFile {
 
     private Long size;
     private String uploaderId;
+    private String purpose; // CHAT or AVATAR. Null denotes an upload made before classification.
     private LocalDateTime createdAt;
 
     @PrePersist
