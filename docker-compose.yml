@@ -194,8 +194,6 @@ services:
   chat-mongo:
     image: mongo:6.0
     container_name: chat-mongo
-    ports:
-      - "27017:27017"
     networks:
       - app-network
       - chat-internal
