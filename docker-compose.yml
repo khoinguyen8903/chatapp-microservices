@@ -9,6 +9,7 @@ services:
       - "8080:8080"
     networks:
       - app-network
+      - chat-internal
     depends_on:
       - auth-service
       - chat-service
@@ -21,7 +22,7 @@ services:
         reservations:
           memory: 256M
     environment:
-      JWT_SECRET: "mysecretkey123456789012345678901234"
+      JWT_SECRET: "${JWT_SECRET:?Set JWT_SECRET in your environment or .env}"
       JWT_EXPIRATION_MS: 86400000
       JAVA_OPTS: "-Xms256m -Xmx400m"
 
@@ -33,6 +34,7 @@ services:
       - "8081:8081" 
     networks:
       - app-network
+      - chat-internal
     depends_on:
       - postgres-db
     deploy:
@@ -48,7 +50,7 @@ services:
       SERVER_PORT: 8081
       APP_VERIFICATION_URL: https://api.chatify.asia/api/auth/verify
       APP_FRONTEND_URL: https://chatify.asia
-      JWT_SECRET: "mysecretkey123456789012345678901234"
+      JWT_SECRET: "${JWT_SECRET:?Set JWT_SECRET in your environment or .env}"
       JWT_EXPIRATION_MS: 86400000
       # Email Configuration (Update with your Gmail credentials)
       MAIL_USERNAME: nguyenlepdp0809@gmail.com
@@ -157,10 +159,8 @@ services:
   chat-service:
     build: ./chat-service
     container_name: chat-service
-    ports:
-      - "8082:8082"
     networks:
-      - app-network
+      - chat-internal
     depends_on:
       - chat-mongo
     deploy:
@@ -183,6 +183,7 @@ services:
       - "27017:27017"
     networks:
       - app-network
+      - chat-internal
     volumes:
       - chat_mongo_data:/data/db
     deploy:
@@ -234,6 +235,7 @@ services:
       - "8084:8080"
     networks:
       - app-network
+      - chat-internal
     depends_on:
       - redis
     deploy:
@@ -273,7 +275,7 @@ services:
       SPRING_DATASOURCE_PASSWORD: 123456
       AUTH_SERVICE_URL: http://auth-service:8081
       NOTIFICATION_SERVICE_URL: http://notification-service:8080
-      JWT_SECRET: "mysecretkey123456789012345678901234"
+      JWT_SECRET: "${JWT_SECRET:?Set JWT_SECRET in your environment or .env}"
       JAVA_OPTS: "-Xms384m -Xmx600m"
 
   # --- FRIEND DATABASE ---
@@ -319,6 +321,8 @@ services:
 
 # --- NETWORKS & VOLUMES ---
 networks:
+  chat-internal:
+    internal: true
   app-network:
     driver: bridge
 

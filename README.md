@@ -71,7 +71,7 @@ End-to-end: client → (optional tunnel) → **Angular/Nginx** for UI; client �
 |-----------|-----------|-----------|--------|
 | API Gateway | `api-gateway` | **8080** | Single entry for API + WS (`/ws`) |
 | Auth | `auth-service` | 8081 | PostgreSQL `authdb` |
-| Chat | `chat-service` | 8082 | MongoDB `chatdb` |
+| Chat | `chat-service` | — | Gateway forwards to port 8082 on the internal Docker network |
 | Media | `media-service` | 8083 | PostgreSQL `mediadb` + MinIO |
 | Notification | `notification-service` | **8084** → 8080 in container | Redis |
 | Friend | `friend-service` | 8085 | PostgreSQL `frienddb` |
@@ -98,7 +98,13 @@ Images, env vars, and volumes: [docker-compose.yml](docker-compose.yml).
 
 ## Quick start (Docker)
 
-From the repository root:
+Set `JWT_SECRET` for Compose before starting the stack. Auth, Gateway and Friend use the same key. For a fresh local checkout, run this once from the repository root to generate a random key in a Git-ignored `.env` file.
+
+```bash
+node -e "require('node:fs').writeFileSync('.env', 'JWT_SECRET=' + require('node:crypto').randomBytes(32).toString('hex') + '\n', {flag:'wx'})"
+```
+
+If you already have a `.env`, add `JWT_SECRET` to it. In deployment, supply the key through the environment. Rotate it across all three services together. Users will need to sign in again after rotation.
 
 ```bash
 docker compose up --build
@@ -160,9 +166,15 @@ Configured in [api-gateway/src/main/resources/application.yaml](api-gateway/src/
 | `/api/friends/**` | friend-service (+ JWT) |
 | `/chatapp-files/**` | MinIO (public file access in current config; no `AuthenticationFilter` on this route) |
 
+### Message history
+
+Send a Bearer token to `GET /messages/{senderId}/{recipientId}` through the gateway. Either participant can read a private conversation with the IDs in either order. For groups, pass the group chat ID as `recipientId`. Chat Service checks the caller against the stored membership before loading messages.
+
+A successful read returns a JSON array. Opening a new private chat returns `200 []` without creating a room. Missing or invalid tokens receive `401`. Authenticated callers outside the conversation receive `403`, including former group members.
+
 ### Public endpoints (no JWT on gateway)
 
-Per [RouteValidator.java](api-gateway/src/main/java/com/chatapp/api_gateway/filter/RouteValidator.java), paths containing these substrings are treated as open:
+For routes using the authentication filter, the following exact paths are treated as open. [RouteValidator.java](api-gateway/src/main/java/com/chatapp/api_gateway/filter/RouteValidator.java)
 
 - `/api/auth/register`
 - `/api/auth/login`

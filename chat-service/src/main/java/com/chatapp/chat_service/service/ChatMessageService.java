@@ -10,7 +10,9 @@ import com.chatapp.chat_service.model.ChatRoom;
 import com.chatapp.chat_service.repository.ChatMessageRepository;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.domain.Sort;
+import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
+import org.springframework.web.server.ResponseStatusException;
 
 import java.util.ArrayList;
 import java.util.Date;
@@ -179,15 +181,22 @@ public class ChatMessageService {
 
     // --- CÁC HÀM KHÁC GIỮ NGUYÊN ---
 
-    public List<ChatMessage> findChatMessages(String senderId, String recipientId) {
+    public List<ChatMessage> findChatMessages(String senderId, String recipientId, String callerId) {
         var groupRoom = chatRoomService.findByChatId(recipientId);
         List<ChatMessage> messages;
 
         if (groupRoom.isPresent() && groupRoom.get().isGroup()) {
+            var members = groupRoom.get().getMemberIds();
+            if (members == null || !members.contains(callerId)) {
+                throw new ResponseStatusException(HttpStatus.FORBIDDEN);
+            }
             messages = repository.findByChatId(recipientId);
             // [NEW] Enrich group messages with sender names
             enrichMessagesWithSenderNames(messages);
         } else {
+            if (!senderId.equals(callerId) && !recipientId.equals(callerId)) {
+                throw new ResponseStatusException(HttpStatus.FORBIDDEN);
+            }
             var chatId = chatRoomService.getChatRoomId(senderId, recipientId, false);
             messages = chatId.map(repository::findByChatId).orElse(new ArrayList<>());
         }
@@ -210,9 +219,8 @@ public class ChatMessageService {
             messages = fixedMessages;
         }
 
-        // [NEW] Filter out messages deleted by the current user (senderId is the requester here)
         messages = messages.stream()
-                .filter(msg -> msg.getDeletedForUsers() == null || !msg.getDeletedForUsers().contains(senderId))
+                .filter(msg -> msg.getDeletedForUsers() == null || !msg.getDeletedForUsers().contains(callerId))
                 .collect(Collectors.toList());
 
         return messages;

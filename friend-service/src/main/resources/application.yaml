@@ -32,7 +32,7 @@ notification-service:
   url: ${NOTIFICATION_SERVICE_URL:http://notification-service:8080}
 
 jwt:
-  secret: ${JWT_SECRET:mysecretkey123456789012345678901234}
+  secret: ${JWT_SECRET}
   expiration-ms: 86400000
 
 logging:

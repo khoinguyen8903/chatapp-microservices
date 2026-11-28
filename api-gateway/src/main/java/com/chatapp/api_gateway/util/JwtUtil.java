@@ -31,10 +31,6 @@ public class JwtUtil {
         // --- QUAN TRỌNG: Cắt bỏ khoảng trắng thừa ---
         String cleanSecret = secret.trim();
 
-        // Log độ dài để so sánh với Auth Service
-        log.info("🔐 [API GATEWAY] Secret Loaded. Length: {}", cleanSecret.length());
-        log.info("🔐 [API GATEWAY] Secret First 3 chars: {}", cleanSecret.substring(0, Math.min(cleanSecret.length(), 3)));
-
         // Tạo key signing từ secret đã làm sạch
         this.key = Keys.hmacShaKeyFor(cleanSecret.getBytes(StandardCharsets.UTF_8));
     }

@@ -59,6 +59,9 @@ public class AuthenticationFilter extends AbstractGatewayFilterFactory<Authentic
 
                     // 4. Trích xuất ID và Tên
                     String userId = jwtUtil.extractUserId(authHeader);
+                    if (userId == null || userId.isBlank()) {
+                        return onError(exchange, "Missing token subject", HttpStatus.UNAUTHORIZED);
+                    }
                     String username = jwtUtil.extractUsername(authHeader);
 
                     // Log kiểm tra xem Gateway đã lấy được tên chưa
@@ -67,7 +70,7 @@ public class AuthenticationFilter extends AbstractGatewayFilterFactory<Authentic
                     // 5. Gắn Header vào Request để gửi xuống Chat Service
                     // Chat Service sẽ đọc header này trong lúc Handshake
                     ServerHttpRequest request = exchange.getRequest().mutate()
-                            .header("X-User-Id", userId)
+                            .headers(headers -> headers.set("X-User-Id", userId))
                             .header("X-User-Name", username)
                             .build();
 

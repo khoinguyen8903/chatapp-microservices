@@ -108,7 +108,7 @@ spring:
             - DedupeResponseHeader=Access-Control-Allow-Origin Access-Control-Allow-Credentials, RETAIN_FIRST
 
 jwt:
-  secret: "mysecretkey123456789012345678901234" # Thay bằng secret thật của bạn
+  secret: ${JWT_SECRET}
 
 eureka:
   client:

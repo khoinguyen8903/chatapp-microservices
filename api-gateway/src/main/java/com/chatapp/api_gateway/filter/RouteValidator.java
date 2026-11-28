@@ -21,10 +21,7 @@ public class RouteValidator {
 
     /**
      * Predicate (Hàm kiểm tra logic) để xác định xem request có cần bảo mật không.
-     * Logic: Nếu đường dẫn request KHÔNG chứa bất kỳ string nào trong list mở -> Cần bảo mật (return true).
      */
     public Predicate<ServerHttpRequest> isSecured =
-            request -> openApiEndpoints
-                    .stream()
-                    .noneMatch(uri -> request.getURI().getPath().contains(uri));
+            request -> !openApiEndpoints.contains(request.getURI().getPath());
 }

@@ -346,8 +346,9 @@ public class ChatController {
 
     @GetMapping("/messages/{senderId}/{recipientId}")
     public ResponseEntity<List<ChatMessage>> findChatMessages(@PathVariable String senderId,
-                                                              @PathVariable String recipientId) {
-        return ResponseEntity.ok(chatMessageService.findChatMessages(senderId, recipientId));
+                                                              @PathVariable String recipientId,
+                                                              @RequestHeader("X-User-Id") String callerId) {
+        return ResponseEntity.ok(chatMessageService.findChatMessages(senderId, recipientId, callerId));
     }
 
     @GetMapping("/rooms/{userId}")
