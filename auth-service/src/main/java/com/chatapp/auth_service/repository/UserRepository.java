@@ -15,6 +15,9 @@ public interface UserRepository extends JpaRepository<User, String> {
     boolean existsByEmail(String email);
     Optional<User> findByVerificationToken(String token);
     
+    @Query("select new com.chatapp.auth_service.dto.UserResponse(u.id, u.username, u.fullName, u.avatarUrl) from User u where u.id in :ids")
+    List<com.chatapp.auth_service.dto.UserResponse> findFriendProfiles(@Param("ids") List<String> ids);
+
     // Search users by username or email (case-insensitive LIKE query)
     @Query("SELECT u FROM User u WHERE " +
            "(LOWER(u.username) LIKE LOWER(CONCAT('%', :query, '%')) OR " +

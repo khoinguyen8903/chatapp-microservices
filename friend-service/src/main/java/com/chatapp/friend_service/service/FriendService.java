@@ -31,26 +31,18 @@ public class FriendService {
         String userId = getCurrentUserId();
         List<Friendship> friendships = friendshipRepository.findByUserIdAndStatus(userId, FriendStatus.ACCEPTED);
 
-        return friendships.stream().map(friendship -> {
-            try {
-                var userResponse = authClient.getUserById(friendship.getFriendId());
-                var userDTO = userResponse.toUserDTO();
-
-                return FriendDTO.builder()
-                        .id(friendship.getId())
-                        .userId(friendship.getUserId())
-                        .friendId(friendship.getFriendId())
-                        .friendUsername(userDTO.getUsername())
-                        .friendFullName(userDTO.getFullName())
-                        .friendAvatarUrl(userDTO.getAvatarUrl())
-                        .status(friendship.getStatus().name())
-                        .createdAt(friendship.getCreatedAt())
-                        .build();
-            } catch (Exception e) {
-                log.error("Failed to fetch user info for friend: {}", friendship.getFriendId(), e);
-                return null;
-            }
-        }).filter(friend -> friend != null).toList();
+        if (friendships.isEmpty()) return List.of();
+        var ids = friendships.stream().map(Friendship::getFriendId).toList();
+        var profiles = authClient.getProfiles(ids).stream().collect(java.util.stream.Collectors.toMap(
+                AuthClient.AuthUserResponse::getId, java.util.function.Function.identity()));
+        return friendships.stream().filter(f -> profiles.containsKey(f.getFriendId())).map(friendship -> {
+            var profile = profiles.get(friendship.getFriendId());
+            return FriendDTO.builder()
+                    .id(friendship.getId()).userId(friendship.getUserId()).friendId(friendship.getFriendId())
+                    .friendUsername(profile.getUsername()).friendFullName(profile.getFullName())
+                    .friendAvatarUrl(profile.getAvatarUrl()).status(friendship.getStatus().name())
+                    .createdAt(friendship.getCreatedAt()).build();
+        }).toList();
     }
 
     public FriendStatusDTO getFriendStatus(String targetUserId) {

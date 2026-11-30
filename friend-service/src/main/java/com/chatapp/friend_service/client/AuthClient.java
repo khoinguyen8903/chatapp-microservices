@@ -11,6 +11,9 @@ public interface AuthClient {
     @GetMapping("/api/users/{userId}")
     AuthUserResponse getUserById(@PathVariable("userId") String userId);
 
+    @org.springframework.web.bind.annotation.PostMapping("/internal/friend-profiles")
+    java.util.List<AuthUserResponse> getProfiles(@org.springframework.web.bind.annotation.RequestBody java.util.List<String> ids);
+
     class AuthUserResponse {
         private String id;
         private String username;
