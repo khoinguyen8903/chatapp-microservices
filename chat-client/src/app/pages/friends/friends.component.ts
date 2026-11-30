@@ -1,12 +1,12 @@
-import { Component, OnInit, OnDestroy } from '@angular/core';
+import { Component, OnInit, OnDestroy, ChangeDetectorRef } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { Router } from '@angular/router';
 import { FormsModule } from '@angular/forms';
-import { Subscription } from 'rxjs';
+import { BehaviorSubject, EMPTY, Subscription, catchError, exhaustMap, forkJoin, of, switchMap, timer } from 'rxjs';
 
 import { FriendService } from '../../services/friend.service';
 import { Friend, FriendRequest, BlockedUser } from '../../models/friend.models';
-import { AuthService } from '../../services/auth.service';
+type FriendsTab = 'friends' | 'requests' | 'find' | 'blocked';
 
 import { FindFriendsComponent } from './find-friends/find-friends.component';
 
@@ -38,96 +38,56 @@ export class FriendsComponent implements OnInit, OnDestroy {
   // Search
   searchKeyword = '';
 
-  private subscriptions: Subscription[] = [];
+  private subscriptions = new Subscription();
+  private view = new BehaviorSubject<FriendsTab>('friends');
 
   constructor(
     private friendService: FriendService,
-    private authService: AuthService,
+    private changeDetector: ChangeDetectorRef,
     private router: Router
-  ) { }
+  ) {}
 
   ngOnInit(): void {
-    this.loadData();
+    this.subscriptions.add(this.view.pipe(
+      switchMap(tab => {
+        this.activeTab = tab;
+        this.loading = true;
+        this.error = null;
+        return timer(0, 6000).pipe(exhaustMap(() => forkJoin({
+          friends: tab === 'friends' ? this.friendService.getFriends() : of(this.friends),
+          received: this.friendService.getReceivedRequests(),
+          sent: tab === 'requests' ? this.friendService.getSentRequests() : of(this.sentRequests),
+          blocked: tab === 'blocked' ? this.friendService.getBlockedUsers() : of(this.blockedUsers)
+        }).pipe(catchError(() => {
+          this.error = 'Không thể tải dữ liệu bạn bè';
+          this.loading = false;
+          this.changeDetector.markForCheck();
+          return EMPTY;
+        }))));
+      })
+    ).subscribe(({ friends, received, sent, blocked }) => {
+      this.friends = friends;
+      this.totalFriends = friends.length;
+      this.receivedRequests = received.filter(r => r.status === 'PENDING');
+      this.pendingRequestsCount = this.receivedRequests.length;
+      this.sentRequests = sent.filter(r => r.status === 'PENDING');
+      this.blockedUsers = blocked;
+      this.error = null;
+      this.loading = false;
+      this.changeDetector.markForCheck();
+    }));
   }
 
   ngOnDestroy(): void {
-    this.subscriptions.forEach(sub => sub.unsubscribe());
+    this.subscriptions.unsubscribe();
   }
-
-  // === DATA LOADING ===
 
   loadData(): void {
-    this.loadFriends();
-    this.loadReceivedRequests();
-    this.loadSentRequests();
-    this.loadBlockedUsers();
+    this.view.next(this.activeTab);
   }
 
-  loadFriends(): void {
-    this.loading = true;
-    this.error = null;
-
-    const sub = this.friendService.getFriends().subscribe({
-      next: (friends) => {
-        this.friends = friends;
-        this.totalFriends = friends.length;
-        this.loading = false;
-      },
-      error: (err) => {
-        console.error('Error loading friends:', err);
-        this.error = 'Không thể tải danh sách bạn bè';
-        this.loading = false;
-      }
-    });
-
-    this.subscriptions.push(sub);
-  }
-
-  loadReceivedRequests(): void {
-    const sub = this.friendService.getReceivedRequests().subscribe({
-      next: (requests) => {
-        this.receivedRequests = requests.filter(r => r.status === 'PENDING');
-        this.pendingRequestsCount = this.receivedRequests.length;
-      },
-      error: (err) => {
-        console.error('Error loading received requests:', err);
-      }
-    });
-
-    this.subscriptions.push(sub);
-  }
-
-  loadSentRequests(): void {
-    const sub = this.friendService.getSentRequests().subscribe({
-      next: (requests) => {
-        this.sentRequests = requests.filter(r => r.status === 'PENDING');
-      },
-      error: (err) => {
-        console.error('Error loading sent requests:', err);
-      }
-    });
-
-    this.subscriptions.push(sub);
-  }
-
-  loadBlockedUsers(): void {
-    const sub = this.friendService.getBlockedUsers().subscribe({
-      next: (users) => {
-        this.blockedUsers = users;
-      },
-      error: (err) => {
-        console.error('Error loading blocked users:', err);
-      }
-    });
-
-    this.subscriptions.push(sub);
-  }
-
-  // === TAB NAVIGATION ===
-
-  setActiveTab(tab: 'friends' | 'requests' | 'find' | 'blocked'): void {
-    this.activeTab = tab;
-    this.error = null;
+  onTabChange(tab: FriendsTab): void {
+    this.view.next(tab);
   }
 
   // === FRIEND ACTIONS ===
@@ -141,7 +101,7 @@ export class FriendsComponent implements OnInit, OnDestroy {
       next: () => {
         this.friends = this.friends.filter(f => f.friendId !== friendId);
         this.totalFriends = this.friends.length;
-        this.loadFriends(); // Refresh list
+        this.loadData();
       },
       error: (err) => {
         console.error('Error unfriending:', err);
@@ -149,7 +109,7 @@ export class FriendsComponent implements OnInit, OnDestroy {
       }
     });
 
-    this.subscriptions.push(sub);
+    this.subscriptions.add(sub);
   }
 
   blockUser(userId: string, username: string): void {
@@ -160,7 +120,7 @@ export class FriendsComponent implements OnInit, OnDestroy {
       next: () => {
         this.friends = this.friends.filter(f => f.friendId !== userId);
         this.totalFriends = this.friends.length;
-        this.loadBlockedUsers(); // Refresh blocked list
+        this.loadData();
         alert(`Đã chặn ${username}`);
       },
       error: (err) => {
@@ -169,7 +129,7 @@ export class FriendsComponent implements OnInit, OnDestroy {
       }
     });
 
-    this.subscriptions.push(sub);
+    this.subscriptions.add(sub);
   }
 
   // === FRIEND REQUEST ACTIONS ===
@@ -179,7 +139,8 @@ export class FriendsComponent implements OnInit, OnDestroy {
       next: () => {
         this.receivedRequests = this.receivedRequests.filter(r => r.id !== requestId);
         this.pendingRequestsCount = this.receivedRequests.length;
-        this.loadFriends(); // Refresh friends list
+        this.changeDetector.markForCheck();
+        this.onTabChange('friends');
       },
       error: (err) => {
         console.error('Error accepting request:', err);
@@ -187,7 +148,7 @@ export class FriendsComponent implements OnInit, OnDestroy {
       }
     });
 
-    this.subscriptions.push(sub);
+    this.subscriptions.add(sub);
   }
 
   rejectRequest(requestId: string): void {
@@ -199,6 +160,7 @@ export class FriendsComponent implements OnInit, OnDestroy {
       next: () => {
         this.receivedRequests = this.receivedRequests.filter(r => r.id !== requestId);
         this.pendingRequestsCount = this.receivedRequests.length;
+        this.changeDetector.markForCheck();
       },
       error: (err) => {
         console.error('Error rejecting request:', err);
@@ -206,7 +168,7 @@ export class FriendsComponent implements OnInit, OnDestroy {
       }
     });
 
-    this.subscriptions.push(sub);
+    this.subscriptions.add(sub);
   }
 
   cancelRequest(requestId: string): void {
@@ -217,6 +179,7 @@ export class FriendsComponent implements OnInit, OnDestroy {
     const sub = this.friendService.cancelRequest(requestId).subscribe({
       next: () => {
         this.sentRequests = this.sentRequests.filter(r => r.id !== requestId);
+        this.changeDetector.markForCheck();
       },
       error: (err) => {
         console.error('Error cancelling request:', err);
@@ -224,7 +187,7 @@ export class FriendsComponent implements OnInit, OnDestroy {
       }
     });
 
-    this.subscriptions.push(sub);
+    this.subscriptions.add(sub);
   }
 
   // === BLOCK ACTIONS ===
@@ -237,6 +200,7 @@ export class FriendsComponent implements OnInit, OnDestroy {
     const sub = this.friendService.unblockUser(userId).subscribe({
       next: () => {
         this.blockedUsers = this.blockedUsers.filter(u => u.blockedUserId !== userId);
+        this.changeDetector.markForCheck();
       },
       error: (err) => {
         console.error('Error unblocking user:', err);
@@ -244,7 +208,7 @@ export class FriendsComponent implements OnInit, OnDestroy {
       }
     });
 
-    this.subscriptions.push(sub);
+    this.subscriptions.add(sub);
   }
 
   // === NAVIGATION ===
@@ -287,22 +251,4 @@ export class FriendsComponent implements OnInit, OnDestroy {
     return statusMap[status] || status;
   }
 
-  // Refresh data when switching tabs
-  onTabChange(tab: 'friends' | 'requests' | 'find' | 'blocked'): void {
-    this.setActiveTab(tab);
-
-    switch (tab) {
-      case 'friends':
-        this.loadFriends();
-        break;
-      case 'requests':
-        this.loadReceivedRequests();
-        this.loadSentRequests();
-        break;
-      case 'blocked':
-        this.loadBlockedUsers();
-        break;
-    }
-  }
 }
-

@@ -22,7 +22,6 @@ import org.springframework.transaction.annotation.Transactional;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.UUID;
 
 @Slf4j
 @Service
@@ -73,14 +72,13 @@ public class FriendRequestService {
 
         // Create friend request
         FriendRequest friendRequest = FriendRequest.builder()
-                .id(UUID.randomUUID().toString())
                 .senderId(senderId)
                 .receiverId(receiverId)
                 .status(RequestStatus.PENDING)
                 .message(requestDTO.getMessage())
                 .build();
 
-        friendRequestRepository.save(friendRequest);
+        friendRequest = friendRequestRepository.save(friendRequest);
 
         // Send notification
         Map<String, Object> notification = new HashMap<>();
@@ -133,14 +131,12 @@ public class FriendRequestService {
 
         // Create friendship
         Friendship friendship1 = Friendship.builder()
-                .id(UUID.randomUUID().toString())
                 .userId(request.getSenderId())
                 .friendId(request.getReceiverId())
                 .status(com.chatapp.friend_service.enums.FriendStatus.ACCEPTED)
                 .build();
 
         Friendship friendship2 = Friendship.builder()
-                .id(UUID.randomUUID().toString())
                 .userId(request.getReceiverId())
                 .friendId(request.getSenderId())
                 .status(com.chatapp.friend_service.enums.FriendStatus.ACCEPTED)

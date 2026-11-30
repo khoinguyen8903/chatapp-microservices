@@ -1,8 +1,8 @@
-import { Component, OnInit } from '@angular/core';
+import { Component, OnInit, ChangeDetectorRef } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { Router } from '@angular/router';
-import { debounceTime, distinctUntilChanged, Subject, Subscription, switchMap } from 'rxjs';
+import { catchError, of, finalize, debounceTime, distinctUntilChanged, Subject, Subscription, switchMap } from 'rxjs';
 
 import { FriendService } from '../../../services/friend.service';
 import { User, Recommendation, FriendStatus } from '../../../models/friend.models';
@@ -35,6 +35,7 @@ export class FindFriendsComponent implements OnInit {
 
   constructor(
     private friendService: FriendService,
+    private changeDetector: ChangeDetectorRef,
     private router: Router
   ) { }
 
@@ -47,16 +48,20 @@ export class FindFriendsComponent implements OnInit {
       distinctUntilChanged(),
       switchMap((keyword) => {
         if (keyword.length < 3) {
-          return [];
+          return of([] as User[]);
         }
+        this.error = null;
         this.searchLoading = true;
-        return this.friendService.searchUsers(keyword);
+        return this.friendService.searchUsers(keyword).pipe(catchError(() => {
+          this.error = 'Không thể tìm kiếm. Vui lòng thử lại.';
+          return of([] as User[]);
+        }));
       })
     ).subscribe({
       next: (users) => {
         this.searchResults = users;
         this.searchLoading = false;
-        this.error = null;
+        this.changeDetector.markForCheck();
       },
       error: (err) => {
         console.error('Error searching users:', err);
@@ -79,7 +84,7 @@ export class FindFriendsComponent implements OnInit {
     this.loading = true;
     this.error = null;
 
-    this.friendService.getRecommendations().subscribe({
+    this.friendService.getRecommendations().pipe(finalize(() => this.changeDetector.markForCheck())).subscribe({
       next: (recommendations) => {
         this.recommendations = recommendations;
         this.loading = false;
@@ -114,7 +119,7 @@ export class FindFriendsComponent implements OnInit {
 
     this.searchLoading = true;
 
-    this.friendService.sendFriendRequest(userId, message || undefined).subscribe({
+    this.friendService.sendFriendRequest(userId, message || undefined).pipe(finalize(() => this.changeDetector.markForCheck())).subscribe({
       next: (request) => {
         this.searchLoading = false;
         alert(`Đã gửi lời mời kết bạn đến ${username}!`);
