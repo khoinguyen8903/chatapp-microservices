@@ -1,0 +1,9 @@
+target
+.git
+.env*
+secrets
+**/*service-account*.json
+**/*adminsdk*.json
+**/serviceAccount*.json
+**/*.pem
+**/*.key

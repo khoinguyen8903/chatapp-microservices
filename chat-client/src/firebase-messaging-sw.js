@@ -1,17 +1,10 @@
-// src/firebase-messaging-sw.js
+importScripts('/chatify-config.js');
+if (self.chatifyConfig?.firebase) {
 importScripts('https://www.gstatic.com/firebasejs/10.7.1/firebase-app-compat.js');
 importScripts('https://www.gstatic.com/firebasejs/10.7.1/firebase-messaging-compat.js');
 
 // 1. Khởi tạo Firebase App trong Service Worker
-firebase.initializeApp({
-  apiKey: "AIzaSyB19z3A6pmOYL1eCisMcjCBGOjRNCYAy-0",
-  authDomain: "chat-app-25e3f.firebaseapp.com",
-  projectId: "chat-app-25e3f",
-  storageBucket: "chat-app-25e3f.firebasestorage.app",
-  messagingSenderId: "21864381306",
-  appId: "1:21864381306:web:f25d9d3e87e23fa06f74c3",
-  measurementId: "G-ZGMV0QH6CR"
-});
+firebase.initializeApp(self.chatifyConfig.firebase);
 
 // 2. Khởi tạo Messaging để nhận thông báo background
 const messaging = firebase.messaging();
@@ -39,3 +32,4 @@ messaging.onBackgroundMessage((payload) => {
 
   self.registration.showNotification(notificationTitle, notificationOptions);
 });
+}

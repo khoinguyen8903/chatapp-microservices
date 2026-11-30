@@ -4,10 +4,10 @@ const repoRequire = createRequire(path.resolve('chat-client/package.json'))
 const SockJS = repoRequire('sockjs-client')
 const { Client } = repoRequire('@stomp/stompjs')
 const assert = require('node:assert/strict')
-const base = 'http://127.0.0.1:28080'
-const mailbox = 'http://127.0.0.1:18025'
+const base = process.env.CHATIFY_URL || 'http://localhost:3000'
+const mailbox = process.env.MAILPIT_URL || 'http://127.0.0.1:18025'
 const suffix = Date.now().toString(36)
-const password = 'LocalReviewPassword123'
+const { createAccount } = require('./release-accounts.cjs')
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms))
 
 async function request(route, method = 'GET', body, token, expected = 200, host = base) {
@@ -21,29 +21,6 @@ async function request(route, method = 'GET', body, token, expected = 200, host 
   assert.equal(response.status, expected, method + ' ' + route.split('?')[0])
   return response
 }
-
-async function register(label) {
-  const username = 'review' + label + suffix
-  const email = username + '@example.test'
-  const registered = await request('/api/auth/register', 'POST', {username, password, email, fullName: 'Review ' + label})
-  const registeredData = await registered.json()
-  for (let attempt = 0; attempt < 90; attempt++) {
-    const inbox = await (await request('/api/v1/search?query=' + encodeURIComponent('to:' + email), 'GET', undefined, undefined, 200, mailbox)).json()
-    const item = inbox.messages.find(message => message.To.some(recipient => recipient.Address === email))
-    if (!item) { await sleep(350); continue }
-    const message = await (await request('/api/v1/message/' + item.ID, 'GET', undefined, undefined, 200, mailbox)).json()
-    const link = /http:\/\/127\.0\.0\.1:28080\/api\/auth\/verify\?token=[a-f0-9-]+/i.exec(message.Text)?.[0]
-    assert.ok(link, 'verification link in local SMTP')
-    const result = await request(link.slice(base.length), 'GET', undefined, undefined, 302)
-    assert.equal(result.headers.get('location'), 'http://127.0.0.1:23000/login?verified=true')
-    const login = await (await request('/api/auth/login', 'POST', {username, password})).json()
-    assert.ok(login.token)
-    assert.equal(login.userId, registeredData.userId)
-    return login
-  }
-  throw new Error('local verification email not received')
-}
-
 
 const clients = [];
 function socket(token) {
@@ -103,7 +80,8 @@ async function deniedSubscription(user, dest) {
 async function main() {
   await until(async () => (await fetch(base + '/ws/info').catch(() => null))?.ok &&
     (await fetch(base + '/avatars/readiness').catch(() => null))?.status === 404, 'local services ready', 120000);
-  const [a, b, c] = await Promise.all(['a','b','c'].map(register));
+  if (process.env.MINIO_TEST_URL) console.log('Checking direct MinIO reads on the staging loopback');
+  const [a, b, c] = await Promise.all(['a','b','c'].map(label => createAccount(base, mailbox, label)));
   const history = '/messages/' + a.userId + '/' + b.userId;
   assert.deepEqual(await get(history, a), []);
   await request(history, 'GET', undefined, undefined, 401);
@@ -176,8 +154,8 @@ async function main() {
     for (const url of [historyPath,prefix+'/search?keyword='+suffix,prefix+'/media',prefix+'/around/'+anchor.id,
           '/messages/'+anchor.id+'/read-receipts',path]) await denied(url,c);
     await request(path,'GET',undefined,undefined,401);
-    await request(path,'GET',undefined,undefined,403,'http://127.0.0.1:19000');
-    console.log('PASS '+kind+' history/search/media/around/receipts, object bytes, outsider 403, direct MinIO 403');
+    if (process.env.MINIO_TEST_URL) await request(path,'GET',undefined,undefined,403,process.env.MINIO_TEST_URL);
+    console.log('PASS '+kind+' history/search/media/around/receipts, object bytes, outsider 403');
   }
   await denied('/messages/'+room+'/around/'+direct.id,a);
   await denied('/rooms/'+a.userId,c);

@@ -1,33 +1,11 @@
-# --- Giai đoạn 1: Build Angular ---
-# Sử dụng Node.js để build code TypeScript thành HTML/CSS/JS
-FROM node:22-alpine as build
-
+FROM node:22-alpine@sha256:1314fb30ec37592d5845e5a160d522c0e680972aa534549940b8d73bde88481a AS build
 WORKDIR /app
-
-# Copy package.json và cài đặt dependencies trước (để tận dụng cache của Docker)
 COPY package*.json ./
-RUN npm install
-
-# Copy toàn bộ mã nguồn vào container
+RUN --mount=type=cache,target=/root/.npm npm ci
 COPY . .
-
-# Thực hiện build (kết quả sẽ nằm trong thư mục dist/)
 RUN npm run build
-
-# --- Giai đoạn 2: Chạy ứng dụng bằng Nginx ---
-# Sử dụng Nginx nhẹ để phục vụ file tĩnh (Production ready)
-FROM nginx:alpine
-
-# Copy kết quả build từ giai đoạn 1 sang thư mục phục vụ web của Nginx
-# LƯU Ý: Với Angular 17+ mới nhất, đường dẫn build thường là dist/chat-client/browser
-# Nếu bạn dùng bản cũ hơn, có thể bỏ đuôi /browser đi (kiểm tra trong file angular.json mục outputPath)
+FROM nginx:alpine@sha256:7fc0fb4af7bf006aeb31aea88069976060f8f0a0a86b667126742cc17f4e31ae
 COPY --from=build /app/dist/chat-client/browser /usr/share/nginx/html
-
-# Copy file cấu hình Nginx (bạn cần tạo file nginx.conf này) vào container
 COPY nginx.conf /etc/nginx/conf.d/default.conf
-
-# Mở cổng 80 (Cổng mặc định của Nginx)
-EXPOSE 80
-
-# Chạy Nginx
-CMD ["nginx", "-g", "daemon off;"]
+ARG REVISION
+LABEL org.opencontainers.image.revision=$REVISION

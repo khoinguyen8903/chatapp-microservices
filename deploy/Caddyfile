@@ -1,0 +1,11 @@
+{
+    auto_https disable_redirects
+}
+chatify-demo.eastasia.cloudapp.azure.com {
+    tls {
+        issuer acme https://acme-v02.api.letsencrypt.org/directory {
+            disable_http_challenge
+        }
+    }
+    reverse_proxy frontend:80
+}

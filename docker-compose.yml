@@ -1,337 +1,233 @@
-version: '3.8'
-
+x-java: &java
+  restart: unless-stopped
+  networks: [app-network, chat-internal]
+  mem_limit: 512m
+  healthcheck: &app-health
+    test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:$${SERVER_PORT}/actuator/health"]
+    interval: 10s
+    timeout: 4s
+    start_period: 60s
+    retries: 6
+x-jvm: &jvm
+  JAVA_TOOL_OPTIONS: "-Xms64m -Xmx256m -XX:ActiveProcessorCount=2 -XX:+ExitOnOutOfMemoryError"
+x-postgres: &postgres
+  image: postgres:15@sha256:868b5ee219026c0f34c99d696d4494ccb3705cf1a18bed1e0b9de64d9c011ccd
+  restart: unless-stopped
+  networks: [chat-internal]
+  healthcheck:
+    test: ["CMD-SHELL", "pg_isready -U postgres -d $${POSTGRES_DB}"]
+    interval: 5s
+    timeout: 3s
+    retries: 20
+  mem_limit: 512m
+  command: ["postgres", "-c", "shared_buffers=128MB", "-c", "max_connections=100"]
 services:
-  # --- API GATEWAY ---
-  api-gateway:
-    build: ./api-gateway
-    container_name: api-gateway
-    ports:
-      - "8080:8080"
-    networks:
-      - app-network
-      - chat-internal
-    depends_on:
-      - auth-service
-      - chat-service
-      - media-service
-      - friend-service
-    deploy:
-      resources:
-        limits:
-          memory: 512M
-        reservations:
-          memory: 256M
-    environment:
-      JWT_SECRET: "${JWT_SECRET:?Set JWT_SECRET in your environment or .env}"
-      JWT_EXPIRATION_MS: 86400000
-      JAVA_OPTS: "-Xms256m -Xmx400m"
-
-  # --- AUTH SERVICE ---
-  auth-service:
-    build: ./auth-service 
-    container_name: auth-service
-    ports:
-      - "8081:8081" 
-    networks:
-      - app-network
-      - chat-internal
-    depends_on:
-      - postgres-db
-    deploy:
-      resources:
-        limits:
-          memory: 768M
-        reservations:
-          memory: 384M
-    environment:
-      SPRING_DATASOURCE_URL: jdbc:postgresql://postgres-db:5432/authdb?options=-c%20timezone=Asia/Ho_Chi_Minh
-      SPRING_DATASOURCE_USERNAME: postgres
-      SPRING_DATASOURCE_PASSWORD: 123456
-      SERVER_PORT: 8081
-      APP_VERIFICATION_URL: https://api.chatify.asia/api/auth/verify
-      APP_FRONTEND_URL: https://chatify.asia
-      JWT_SECRET: "${JWT_SECRET:?Set JWT_SECRET in your environment or .env}"
-      JWT_EXPIRATION_MS: 86400000
-      # Email Configuration (Update with your Gmail credentials)
-      MAIL_USERNAME: nguyenlepdp0809@gmail.com
-      MAIL_PASSWORD: gwqc utct kimh bnin
-      APP_BASE_URL: https://api.chatify.asia
-      JAVA_OPTS: "-Xms384m -Xmx600m"
-
-  # --- AUTH DATABASE ---
   postgres-db:
-    image: postgres:15
-    container_name: postgres-db
-    ports:
-      - "5432:5432"
-    networks:
-      - app-network
-    deploy:
-      resources:
-        limits:
-          memory: 512M
-        reservations:
-          memory: 256M
+    <<: *postgres
     environment:
       POSTGRES_DB: authdb
-      POSTGRES_USER: postgres
-      POSTGRES_PASSWORD: 123456
-      TZ: Asia/Ho_Chi_Minh
-    volumes:
-      - postgres_data:/var/lib/postgresql/data
-    command: ["postgres", "-c", "shared_buffers=128MB", "-c", "max_connections=100"]
-
-  # --- MEDIA SERVICE ---
-  media-service:
-    build: ./media-service
-    container_name: media-service
-    networks:
-      - chat-internal
-    depends_on:
-      media-db:
-        condition: service_started
-      minio:
-        condition: service_healthy
-    deploy:
-      resources:
-        limits:
-          memory: 768M
-        reservations:
-          memory: 384M
-    environment:
-      SERVER_PORT: 8083
-      SPRING_DATASOURCE_URL: jdbc:postgresql://media-db:5432/mediadb?options=-c%20timezone=Asia/Ho_Chi_Minh
-      SPRING_DATASOURCE_USERNAME: postgres
-      SPRING_DATASOURCE_PASSWORD: 123456
-      MINIO_URL: http://minio:9000
-      MINIO_PUBLIC_URL: https://api.chatify.asia
-      MINIO_ACCESS_KEY: "${MINIO_ACCESS_KEY:?Set the MinIO access key}"
-      MINIO_SECRET_KEY: "${MINIO_SECRET_KEY:?Set the MinIO secret key}"
-      MINIO_BUCKET: chatapp-files
-      JAVA_OPTS: "-Xms384m -Xmx600m"
-
-  # --- MEDIA DATABASE ---
+      POSTGRES_PASSWORD: "${AUTH_DB_PASSWORD:?Set AUTH_DB_PASSWORD}"
+    volumes: [postgres_data:/var/lib/postgresql/data]
   media-db:
-    image: postgres:15
-    container_name: media-db
-    networks:
-      - chat-internal
-    deploy:
-      resources:
-        limits:
-          memory: 512M
-        reservations:
-          memory: 256M
+    <<: *postgres
     environment:
-      POSTGRES_DB: mediadb     
-      POSTGRES_USER: postgres
-      POSTGRES_PASSWORD: 123456
-      TZ: Asia/Ho_Chi_Minh
-    volumes:
-      - media_data:/var/lib/postgresql/data
-    command: ["postgres", "-c", "shared_buffers=128MB", "-c", "max_connections=100"]
-
-  # --- MINIO ---
+      POSTGRES_DB: mediadb
+      POSTGRES_PASSWORD: "${MEDIA_DB_PASSWORD:?Set MEDIA_DB_PASSWORD}"
+    volumes: [media_data:/var/lib/postgresql/data]
+  friend-db:
+    <<: *postgres
+    environment:
+      POSTGRES_DB: frienddb
+      POSTGRES_PASSWORD: "${FRIEND_DB_PASSWORD:?Set FRIEND_DB_PASSWORD}"
+    volumes: [friend_data:/var/lib/postgresql/data]
+  chat-mongo:
+    image: mongo:6.0@sha256:8b6d8f5bbedb25cb73517b65cf99f13aeb75ad5b157a56c479287a840bbad3ac
+    restart: unless-stopped
+    networks: [chat-internal]
+    volumes: [chat_mongo_data:/data/db]
+    mem_limit: 512m
+    command: ["mongod", "--wiredTigerCacheSizeGB", "0.3"]
+    healthcheck:
+      test: ["CMD", "mongosh", "--quiet", "--eval", "quit(db.adminCommand('ping').ok ? 0 : 1)"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+  redis:
+    image: redis:alpine@sha256:5af80107c1eeecb484a2269b80a26d12bfa6521787da4663bd9f19f60a163483
+    restart: unless-stopped
+    networks: [chat-internal]
+    command: ["redis-server", "--maxmemory", "128mb", "--maxmemory-policy", "allkeys-lru"]
+    volumes: [redis_data:/data]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 10
+  mailpit:
+    image: axllent/mailpit@sha256:23a2ef85bc50853ab3093645d1d64679afd8887e89da5e48a88940c172591a4e
+    restart: unless-stopped
+    networks: [app-network]
+    environment:
+      MP_DATABASE: /data/mailpit.db
+    volumes: [mailpit_data:/data]
+    mem_limit: 128m
   minio:
+    image: chatify-storage:minio-20251015
     build:
-      context: ./media-service
-      dockerfile_inline: |
-        FROM golang:1.24-alpine AS build
-        RUN CGO_ENABLED=0 go install -trimpath github.com/minio/minio@RELEASE.2025-10-15T17-29-55Z
-
-        FROM alpine:3.23
-        COPY --from=build /go/bin/minio /usr/local/bin/minio
-        ENTRYPOINT ["minio"]
-    container_name: minio
+      context: deploy/minio
+    restart: unless-stopped
+    networks: [chat-internal]
     environment:
-      MINIO_ROOT_USER: "${MINIO_ACCESS_KEY:?Set the MinIO access key}"
-      MINIO_ROOT_PASSWORD: "${MINIO_SECRET_KEY:?Set the MinIO secret key}"
+      MINIO_ROOT_USER: "${MINIO_ACCESS_KEY:?Set MINIO_ACCESS_KEY}"
+      MINIO_ROOT_PASSWORD: "${MINIO_SECRET_KEY:?Set MINIO_SECRET_KEY}"
     command: server /data --console-address ":9001"
+    volumes: [minio_data:/data]
+    mem_limit: 512m
     healthcheck:
       test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:9000/minio/health/ready"]
       interval: 5s
       timeout: 3s
       retries: 20
-    networks:
-      - chat-internal
-    volumes:
-      - minio_data:/data
-    deploy:
-      resources:
-        limits:
-          memory: 512M
-        reservations:
-          memory: 256M
-
-  # --- CHAT SERVICE ---
-  chat-service:
-    build: ./chat-service
-    container_name: chat-service
-    networks:
-      - chat-internal
+  auth-service:
+    <<: *java
+    image: chatify-release/auth-service:${RELEASE_TAG:-local}
+    build:
+      context: ./auth-service
+      dockerfile: ../deploy/java.Dockerfile
+      args: {REVISION: "${RELEASE_TAG:-local}"}
     depends_on:
-      - chat-mongo
-    deploy:
-      resources:
-        limits:
-          memory: 768M
-        reservations:
-          memory: 384M
+      postgres-db: {condition: service_healthy}
+      mailpit: {condition: service_healthy}
     environment:
-      JWT_SECRET: "${JWT_SECRET:?Set JWT_SECRET in your environment or .env}"
-      SERVER_PORT: 8082
-      SPRING_DATA_MONGODB_URI: mongodb://chat-mongo:27017/chatdb
-      NOTIFICATION_SERVICE_URL: http://notification-service:8080
-      JAVA_OPTS: "-Xms384m -Xmx600m"
-
-  # --- CHAT DATABASE ---
-  chat-mongo:
-    image: mongo:6.0
-    container_name: chat-mongo
-    networks:
-      - app-network
-      - chat-internal
-    volumes:
-      - chat_mongo_data:/data/db
-    deploy:
-      resources:
-        limits:
-          memory: 512M
-        reservations:
-          memory: 256M
-    command: ["mongod", "--wiredTigerCacheSizeGB", "0.3"]
-
-  # --- FRONTEND ---
-  frontend:
-    build: ./chat-client
-    container_name: chat-frontend
-    ports:
-      - "3000:80"
-    networks:
-      - app-network
-    depends_on:
-      - api-gateway
-    deploy:
-      resources:
-        limits:
-          memory: 512M
-        reservations:
-          memory: 256M
-
-  # --- REDIS ---
-  redis:
-    image: redis:alpine
-    container_name: chat-redis
-    networks:
-      - app-network
-    deploy:
-      resources:
-        limits:
-          memory: 256M
-        reservations:
-          memory: 128M
-    command: ["redis-server", "--maxmemory", "128mb", "--maxmemory-policy", "allkeys-lru"] 
-
-  # --- NOTIFICATION SERVICE ---
-  notification-service:
-    build: ./notification-service
-    container_name: notification-service
-    networks:
-      - app-network
-      - chat-internal
-    depends_on:
-      - redis
-    deploy:
-      resources:
-        limits:
-          memory: 512M
-        reservations:
-          memory: 256M
-    environment:
-      SERVER_PORT: 8080
-      SPRING_DATA_REDIS_HOST: redis
-      SPRING_DATA_REDIS_PORT: 6379
-      APP_FIREBASE_CONFIG: classpath:firebase-service-account.json
-      JAVA_OPTS: "-Xms256m -Xmx400m"
-
-  # --- FRIEND SERVICE ---
-  friend-service:
-    build: ./friend-service
-    container_name: friend-service
-    ports:
-      - "8085:8085"
-    networks:
-      - app-network
-    depends_on:
-      - friend-db
-      - auth-service
-    deploy:
-      resources:
-        limits:
-          memory: 768M
-        reservations:
-          memory: 384M
-    environment:
-      SERVER_PORT: 8085
-      SPRING_DATASOURCE_URL: jdbc:postgresql://friend-db:5432/frienddb?options=-c%20timezone=Asia/Ho_Chi_Minh
+      <<: *jvm
+      SERVER_PORT: "8081"
+      SPRING_DATASOURCE_URL: jdbc:postgresql://postgres-db:5432/authdb
       SPRING_DATASOURCE_USERNAME: postgres
-      SPRING_DATASOURCE_PASSWORD: 123456
+      SPRING_DATASOURCE_PASSWORD: "${AUTH_DB_PASSWORD:?Set AUTH_DB_PASSWORD}"
+      SPRING_FLYWAY_BASELINE_ON_MIGRATE: "${ADOPT_VERIFIED_SCHEMA:-false}"
+      JWT_SECRET: "${JWT_SECRET:?Set JWT_SECRET}"
+      APP_BASE_URL: "${CHATIFY_PUBLIC_URL:?Set CHATIFY_PUBLIC_URL}"
+      APP_FRONTEND_URL: "${CHATIFY_PUBLIC_URL}"
+      SPRING_MAIL_HOST: "${SMTP_HOST:-mailpit}"
+      SPRING_MAIL_PORT: "${SMTP_PORT:-1025}"
+      MAIL_USERNAME: "${SMTP_USERNAME:-}"
+      MAIL_PASSWORD: "${SMTP_PASSWORD:-}"
+      APP_MAIL_FROM: "${SMTP_FROM:-noreply@chatify.test}"
+      SPRING_MAIL_PROPERTIES_MAIL_SMTP_AUTH: "${SMTP_AUTH:-false}"
+      SPRING_MAIL_PROPERTIES_MAIL_SMTP_STARTTLS_ENABLE: "${SMTP_TLS:-false}"
+      SPRING_MAIL_PROPERTIES_MAIL_SMTP_STARTTLS_REQUIRED: "${SMTP_TLS:-false}"
+  friend-service:
+    <<: *java
+    image: chatify-release/friend-service:${RELEASE_TAG:-local}
+    build:
+      context: ./friend-service
+      dockerfile: ../deploy/java.Dockerfile
+      args: {REVISION: "${RELEASE_TAG:-local}"}
+    depends_on:
+      friend-db: {condition: service_healthy}
+      auth-service: {condition: service_healthy}
+    environment:
+      <<: *jvm
+      SERVER_PORT: "8085"
+      SPRING_DATASOURCE_URL: jdbc:postgresql://friend-db:5432/frienddb
+      SPRING_DATASOURCE_USERNAME: postgres
+      SPRING_DATASOURCE_PASSWORD: "${FRIEND_DB_PASSWORD:?Set FRIEND_DB_PASSWORD}"
+      SPRING_FLYWAY_BASELINE_ON_MIGRATE: "${ADOPT_VERIFIED_SCHEMA:-false}"
+      JWT_SECRET: "${JWT_SECRET:?Set JWT_SECRET}"
       AUTH_SERVICE_URL: http://auth-service:8081
       NOTIFICATION_SERVICE_URL: http://notification-service:8080
-      JWT_SECRET: "${JWT_SECRET:?Set JWT_SECRET in your environment or .env}"
-      JAVA_OPTS: "-Xms384m -Xmx600m"
-
-  # --- FRIEND DATABASE ---
-  friend-db:
-    image: postgres:15
-    container_name: friend-db
-    ports:
-      - "5435:5432"
-    networks:
-      - app-network
-    deploy:
-      resources:
-        limits:
-          memory: 512M
-        reservations:
-          memory: 256M
+  media-service:
+    <<: *java
+    image: chatify-release/media-service:${RELEASE_TAG:-local}
+    build:
+      context: ./media-service
+      dockerfile: ../deploy/java.Dockerfile
+      args: {REVISION: "${RELEASE_TAG:-local}"}
+    depends_on:
+      media-db: {condition: service_healthy}
+      minio: {condition: service_healthy}
     environment:
-      POSTGRES_DB: frienddb
-      POSTGRES_USER: postgres
-      POSTGRES_PASSWORD: 123456
-      TZ: Asia/Ho_Chi_Minh
-    volumes:
-      - friend_data:/var/lib/postgresql/data
-    command: ["postgres", "-c", "shared_buffers=128MB", "-c", "max_connections=100"]
-
-  # --- CLOUDFLARE TUNNEL (ĐÃ THÊM MỚI) ---
-  tunnel:
-    image: cloudflare/cloudflared:latest
-    container_name: cloudflare-tunnel
+      <<: *jvm
+      SERVER_PORT: "8083"
+      SPRING_DATASOURCE_URL: jdbc:postgresql://media-db:5432/mediadb
+      SPRING_DATASOURCE_USERNAME: postgres
+      SPRING_DATASOURCE_PASSWORD: "${MEDIA_DB_PASSWORD:?Set MEDIA_DB_PASSWORD}"
+      SPRING_FLYWAY_BASELINE_ON_MIGRATE: "${ADOPT_VERIFIED_SCHEMA:-false}"
+      MINIO_PUBLIC_URL: "${CHATIFY_PUBLIC_URL:?Set CHATIFY_PUBLIC_URL}"
+      MINIO_URL: http://minio:9000
+      MINIO_ACCESS_KEY: "${MINIO_ACCESS_KEY:?Set MINIO_ACCESS_KEY}"
+      MINIO_SECRET_KEY: "${MINIO_SECRET_KEY:?Set MINIO_SECRET_KEY}"
+  chat-service:
+    <<: *java
+    image: chatify-release/chat-service:${RELEASE_TAG:-local}
+    build:
+      context: ./chat-service
+      dockerfile: ../deploy/java.Dockerfile
+      args: {REVISION: "${RELEASE_TAG:-local}"}
+    depends_on:
+      chat-mongo: {condition: service_healthy}
+    environment:
+      <<: *jvm
+      SERVER_PORT: "8082"
+      JWT_SECRET: "${JWT_SECRET:?Set JWT_SECRET}"
+      SPRING_DATA_MONGODB_URI: mongodb://chat-mongo:27017/chatdb
+      NOTIFICATION_SERVICE_URL: http://notification-service:8080
+  notification-service:
+    <<: *java
+    image: chatify-release/notification-service:${RELEASE_TAG:-local}
+    build:
+      context: ./notification-service
+      dockerfile: ../deploy/java.Dockerfile
+      args: {REVISION: "${RELEASE_TAG:-local}"}
+    depends_on:
+      redis: {condition: service_healthy}
+    environment:
+      <<: *jvm
+      SERVER_PORT: "8080"
+      SPRING_DATA_REDIS_HOST: redis
+      APP_FIREBASE_ENABLED: "false"
+  api-gateway:
+    <<: *java
+    image: chatify-release/api-gateway:${RELEASE_TAG:-local}
+    build:
+      context: ./api-gateway
+      dockerfile: ../deploy/java.Dockerfile
+      args: {REVISION: "${RELEASE_TAG:-local}"}
+    depends_on:
+      auth-service: {condition: service_healthy}
+      friend-service: {condition: service_healthy}
+      chat-service: {condition: service_healthy}
+      media-service: {condition: service_healthy}
+      notification-service: {condition: service_healthy}
+    environment:
+      <<: *jvm
+      SERVER_PORT: "8080"
+      JWT_SECRET: "${JWT_SECRET:?Set JWT_SECRET}"
+  frontend:
+    image: chatify-release/frontend:${RELEASE_TAG:-local}
+    build:
+      context: ./chat-client
+      args: {REVISION: "${RELEASE_TAG:-local}"}
     restart: unless-stopped
-    command: tunnel run
-    networks:
-      - app-network
-    deploy:
-      resources:
-        limits:
-          memory: 128M
-        reservations:
-          memory: 64M
-    environment:
-      # Token đã được thêm vào đây
-      TUNNEL_TOKEN: "eyJhIjoiNTdhODE2YjBhN2Y1ZjY2NTZjOTBhZTdiYTYwM2U3ZDUiLCJ0IjoiZTg5YzkwOWItYWQ5Mi00YzA3LWJkZWUtMGI1NmMyMjU0MGY0IiwicyI6Ik5qWXdPRFE0TURjdE9EVXhaQzAwTTJOaUxUZzVOV1F0WXpSa1pUQmlNemxoWkRRMSJ9"
+    networks: [app-network]
+    ports: ["127.0.0.1:${FRONTEND_PORT:-3000}:80"]
+    depends_on:
+      api-gateway: {condition: service_healthy}
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1/login"]
+      interval: 10s
+      timeout: 3s
+      retries: 6
 
-# --- NETWORKS & VOLUMES ---
 networks:
+  app-network:
   chat-internal:
     internal: true
-  app-network:
-    driver: bridge
-
 volumes:
   postgres_data:
-  chat_mongo_data:
   media_data:
-  minio_data:
   friend_data:
+  chat_mongo_data:
+  minio_data:
+  redis_data:
+  mailpit_data:

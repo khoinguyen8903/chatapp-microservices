@@ -28,6 +28,7 @@ export class NotificationService {
 
   initFirebase() {
     // 1. Khởi tạo Firebase App
+    if (!environment.firebase || !environment.vapidKey) return;
     const app = initializeApp(environment.firebase);
     
     // 2. Khởi tạo Messaging
@@ -105,6 +106,7 @@ export class NotificationService {
 
   // Hàm xin quyền và lấy Token gửi về Backend
   async requestPermission(userId: string) {
+    if (!environment.firebase || !environment.vapidKey || !('Notification' in window)) return;
     const messaging = getMessaging();
     
     try {
@@ -120,7 +122,7 @@ export class NotificationService {
         });
 
         if (token) {
-          console.log('FCM Token:', token);
+
           // 3. Gửi Token về Backend để lưu vào Redis
           this.sendTokenToBackend(userId, token);
         } else {
