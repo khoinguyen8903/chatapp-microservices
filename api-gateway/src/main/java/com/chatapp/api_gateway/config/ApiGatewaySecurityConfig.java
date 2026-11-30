@@ -1,27 +1,17 @@
 package com.chatapp.api_gateway.config;
 
-import org.springframework.context.annotation.Bean;
-import org.springframework.context.annotation.Configuration;
-import org.springframework.security.config.annotation.web.reactive.EnableWebFluxSecurity;
+import org.springframework.context.annotation.*;
 import org.springframework.security.config.web.server.ServerHttpSecurity;
 import org.springframework.security.web.server.SecurityWebFilterChain;
 
+@Configuration
 public class ApiGatewaySecurityConfig {
-
     @Bean
-    public SecurityWebFilterChain springSecurityFilterChain(ServerHttpSecurity http) {
-        http
-                .csrf(ServerHttpSecurity.CsrfSpec::disable)
-                .cors(ServerHttpSecurity.CorsSpec::disable)
-                .authorizeExchange(exchanges -> exchanges
-
-
-                        .pathMatchers("/api/auth/**", "/api/chat/**", "/ws/**").permitAll()
-
-                        .pathMatchers("/eureka/**").permitAll()
-                        .pathMatchers("/api/v1/media/**").permitAll()
-                        .anyExchange().authenticated()
-                );
-        return http.build();
+    SecurityWebFilterChain routes(ServerHttpSecurity http) {
+        // AuthenticationFilter validates bearer identity for the protected routes in application.yaml.
+        return http.csrf(ServerHttpSecurity.CsrfSpec::disable)
+                .httpBasic(ServerHttpSecurity.HttpBasicSpec::disable)
+                .formLogin(ServerHttpSecurity.FormLoginSpec::disable)
+                .authorizeExchange(routes -> routes.anyExchange().permitAll()).build();
     }
 }

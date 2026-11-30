@@ -218,7 +218,7 @@ export class FriendsComponent implements OnInit, OnDestroy {
   }
 
   openChat(friendId: string): void {
-    this.router.navigate(['/chat'], { queryParams: { userId: friendId } });
+    this.router.navigate(['/chat'], { queryParams: { startChatWith: friendId } });
   }
 
   // === HELPERS ===

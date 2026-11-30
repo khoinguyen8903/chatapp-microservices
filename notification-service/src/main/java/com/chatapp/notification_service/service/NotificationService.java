@@ -9,10 +9,14 @@ import org.springframework.stereotype.Service;
 @Service
 public class NotificationService {
 
+    @org.springframework.beans.factory.annotation.Value("${app.firebase.enabled:false}")
+    private boolean enabled;
+
     @Autowired
     private FcmService fcmService;
 
     public void sendChatNotification(String recipientId, String senderName, String messageContent, String roomId) {
+        if (!enabled) return;
         String token = fcmService.getToken(recipientId);
 
         if (token != null) {

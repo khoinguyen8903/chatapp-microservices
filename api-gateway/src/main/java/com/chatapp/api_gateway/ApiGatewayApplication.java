@@ -2,18 +2,10 @@ package com.chatapp.api_gateway;
 
 import org.springframework.boot.SpringApplication;
 import org.springframework.boot.autoconfigure.SpringBootApplication;
-// Thêm 2 dòng import này:
-import org.springframework.boot.autoconfigure.security.servlet.SecurityAutoConfiguration;
-import org.springframework.boot.autoconfigure.security.reactive.ReactiveSecurityAutoConfiguration;
 
-// SỬA DÒNG NÀY:
-@SpringBootApplication(exclude = {
-		SecurityAutoConfiguration.class,
-		ReactiveSecurityAutoConfiguration.class
-})
+@SpringBootApplication
 public class ApiGatewayApplication {
-
-	public static void main(String[] args) {
-		SpringApplication.run(ApiGatewayApplication.class, args);
-	}
+    public static void main(String[] args) {
+        SpringApplication.run(ApiGatewayApplication.class, args);
+    }
 }
