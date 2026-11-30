@@ -160,7 +160,7 @@ public class ChatController {
     }
 
     @PostMapping("/rooms/group")
-    public ResponseEntity<ChatRoom> createGroup(@RequestBody Map<String, Object> payload, @RequestHeader("X-User-Id") String adminId) {
+    public ResponseEntity<ChatRoom> createGroup(@RequestBody Map<String, Object> payload, @io.swagger.v3.oas.annotations.Parameter(hidden = true) @RequestHeader("X-User-Id") String adminId) {
         String groupName = (String) payload.get("groupName");
         Object rawMemberIds = payload.get("memberIds");
         List<String> memberIds = new java.util.ArrayList<>();
@@ -215,7 +215,7 @@ public class ChatController {
     }
 
     @GetMapping("/rooms/status/{userId}")
-    public ResponseEntity<UserStatus> getUserStatus(@PathVariable String userId, @RequestHeader("X-User-Id") String caller) {
+    public ResponseEntity<UserStatus> getUserStatus(@PathVariable String userId, @io.swagger.v3.oas.annotations.Parameter(hidden = true) @RequestHeader("X-User-Id") String caller) {
         if (!caller.equals(userId)) chatRoomService.resolveRoom(userId, caller);
         return ResponseEntity.ok(userStatusService.getUserStatus(userId));
     }
@@ -223,12 +223,12 @@ public class ChatController {
     @GetMapping("/messages/{senderId}/{recipientId}")
     public ResponseEntity<List<ChatMessage>> findChatMessages(@PathVariable String senderId,
                                                               @PathVariable String recipientId,
-                                                              @RequestHeader("X-User-Id") String callerId) {
+                                                              @io.swagger.v3.oas.annotations.Parameter(hidden = true) @RequestHeader("X-User-Id") String callerId) {
         return ResponseEntity.ok(chatMessageService.findChatMessages(senderId, recipientId, callerId));
     }
 
     @GetMapping("/rooms/{userId}")
-    public ResponseEntity<List<ChatRoom>> getChatRooms(@PathVariable String userId, @RequestHeader("X-User-Id") String caller) {
+    public ResponseEntity<List<ChatRoom>> getChatRooms(@PathVariable String userId, @io.swagger.v3.oas.annotations.Parameter(hidden = true) @RequestHeader("X-User-Id") String caller) {
         ChatRoomService.requireSameUser(caller, userId);
         try {
             List<ChatRoom> rooms = chatRoomService.getChatRooms(userId);
@@ -254,7 +254,7 @@ public class ChatController {
     @PostMapping("/messages/mark-read/{senderId}/{recipientId}")
     public ResponseEntity<Map<String, Object>> markMessagesAsRead(
             @PathVariable String senderId,
-            @PathVariable String recipientId, @RequestHeader("X-User-Id") String caller) {
+            @PathVariable String recipientId, @io.swagger.v3.oas.annotations.Parameter(hidden = true) @RequestHeader("X-User-Id") String caller) {
         try {
             System.out.println("📖 [ChatController] HTTP Mark as Read - Sender: " + senderId + ", Recipient: " + recipientId);
             
@@ -283,10 +283,7 @@ public class ChatController {
         } catch (Exception e) {
             System.err.println("❌ [ChatController] Error marking messages as read: " + e.getMessage());
             e.printStackTrace();
-            return ResponseEntity.status(500).body(Map.of(
-                    "success", false,
-                    "error", e.getMessage()
-            ));
+            throw new org.springframework.web.server.ResponseStatusException(org.springframework.http.HttpStatus.INTERNAL_SERVER_ERROR, "Unable to complete the chat operation");
         }
     }
 
@@ -298,7 +295,7 @@ public class ChatController {
     @PostMapping("/messages/delete/{messageId}/{userId}")
     public ResponseEntity<Map<String, Object>> deleteMessageForMe(
             @PathVariable String messageId,
-            @PathVariable String userId, @RequestHeader("X-User-Id") String caller) {
+            @PathVariable String userId, @io.swagger.v3.oas.annotations.Parameter(hidden = true) @RequestHeader("X-User-Id") String caller) {
         ChatRoomService.requireSameUser(caller, userId);
         chatMessageService.requireMessage(messageId, null, caller);
         try {
@@ -307,10 +304,7 @@ public class ChatController {
             ChatMessage updatedMessage = chatMessageService.deleteMessageForUser(messageId, userId);
             
             if (updatedMessage == null) {
-                return ResponseEntity.status(404).body(Map.of(
-                        "success", false,
-                        "error", "Message not found"
-                ));
+                throw new org.springframework.web.server.ResponseStatusException(org.springframework.http.HttpStatus.NOT_FOUND, "Message not found");
             }
             
             System.out.println("✅ [ChatController] Message deleted for user: " + userId);
@@ -319,33 +313,32 @@ public class ChatController {
                     "success", true,
                     "message", "Message deleted for you successfully"
             ));
+        } catch (org.springframework.web.server.ResponseStatusException status) {
+            throw status;
         } catch (Exception e) {
             System.err.println("❌ [ChatController] Error deleting message for user: " + e.getMessage());
             e.printStackTrace();
-            return ResponseEntity.status(500).body(Map.of(
-                    "success", false,
-                    "error", e.getMessage()
-            ));
+            throw new org.springframework.web.server.ResponseStatusException(org.springframework.http.HttpStatus.INTERNAL_SERVER_ERROR, "Unable to complete the chat operation");
         }
     }
 
     @GetMapping("/messages/{chatId}/media")
     public ResponseEntity<List<ChatMessage>> getMediaMessages(@PathVariable String chatId,
-            @RequestParam(defaultValue = "IMAGE,VIDEO") String types, @RequestHeader("X-User-Id") String caller) {
+            @RequestParam(defaultValue = "IMAGE,VIDEO") String types, @io.swagger.v3.oas.annotations.Parameter(hidden = true) @RequestHeader("X-User-Id") String caller) {
         List<MessageType> filters = Arrays.stream(types.split(",")).map(String::trim).map(MessageType::valueOf).toList();
         return ResponseEntity.ok(chatMessageService.findMediaByChat(chatId, filters, caller));
     }
 
     @GetMapping("/messages/{chatId}/search")
     public ResponseEntity<List<ChatMessage>> searchMessages(@PathVariable String chatId,
-            @RequestParam String keyword, @RequestHeader("X-User-Id") String caller) {
+            @RequestParam String keyword, @io.swagger.v3.oas.annotations.Parameter(hidden = true) @RequestHeader("X-User-Id") String caller) {
         return ResponseEntity.ok(chatMessageService.searchMessagesInChat(chatId, keyword, caller));
     }
 
     @GetMapping("/messages/{chatId}/around/{messageId}")
     public ResponseEntity<List<ChatMessage>> getMessagesAround(@PathVariable String chatId,
             @PathVariable String messageId, @RequestParam(defaultValue = "20") int before,
-            @RequestParam(defaultValue = "20") int after, @RequestHeader("X-User-Id") String caller) {
+            @RequestParam(defaultValue = "20") int after, @io.swagger.v3.oas.annotations.Parameter(hidden = true) @RequestHeader("X-User-Id") String caller) {
         return ResponseEntity.ok(chatMessageService.findMessagesAround(chatId, messageId, before, after, caller));
     }
 
@@ -359,7 +352,7 @@ public class ChatController {
     @GetMapping("/rooms/{roomId}/mute/{userId}")
     public ResponseEntity<Map<String, Object>> getMuteStatus(
             @PathVariable String roomId,
-            @PathVariable String userId, @RequestHeader("X-User-Id") String caller) {
+            @PathVariable String userId, @io.swagger.v3.oas.annotations.Parameter(hidden = true) @RequestHeader("X-User-Id") String caller) {
         ChatRoomService.requireSameUser(caller, userId);
         chatRoomService.resolveRoom(roomId, caller);
         try {
@@ -376,16 +369,13 @@ public class ChatController {
     @PutMapping("/rooms/{roomId}/mute")
     public ResponseEntity<Map<String, Object>> toggleMute(
             @PathVariable String roomId,
-            @RequestBody Map<String, String> body, @RequestHeader("X-User-Id") String caller) {
+            @RequestBody Map<String, String> body, @io.swagger.v3.oas.annotations.Parameter(hidden = true) @RequestHeader("X-User-Id") String caller) {
         ChatRoomService.requireSameUser(caller, body.get("userId"));
         chatRoomService.resolveRoom(roomId, caller);
         try {
             String userId = body.get("userId");
             if (userId == null || userId.isBlank()) {
-                return ResponseEntity.badRequest().body(Map.of(
-                        "success", false,
-                        "error", "userId is required"
-                ));
+                throw new org.springframework.web.server.ResponseStatusException(org.springframework.http.HttpStatus.BAD_REQUEST, "userId is required");
             }
 
             boolean newMuteState = chatRoomService.toggleMute(roomId, userId);
@@ -399,10 +389,7 @@ public class ChatController {
             ));
         } catch (Exception e) {
             System.err.println("❌ [ChatController] Error toggling mute: " + e.getMessage());
-            return ResponseEntity.status(500).body(Map.of(
-                    "success", false,
-                    "error", e.getMessage()
-            ));
+            throw new org.springframework.web.server.ResponseStatusException(org.springframework.http.HttpStatus.INTERNAL_SERVER_ERROR, "Unable to complete the chat operation");
         }
     }
 
@@ -415,7 +402,7 @@ public class ChatController {
      * @param groupId - The group chatId
      */
     @GetMapping("/rooms/group/{groupId}/members")
-    public ResponseEntity<List<Map<String, Object>>> getGroupMembers(@PathVariable String groupId, @RequestHeader("X-User-Id") String caller) {
+    public ResponseEntity<List<Map<String, Object>>> getGroupMembers(@PathVariable String groupId, @io.swagger.v3.oas.annotations.Parameter(hidden = true) @RequestHeader("X-User-Id") String caller) {
         chatRoomService.requireRoom(groupId, caller);
         try {
             System.out.println("👥 [ChatController] Getting members for group: " + groupId);
@@ -445,14 +432,11 @@ public class ChatController {
     public ResponseEntity<Map<String, Object>> updateRole(
             @PathVariable("id") String roomId,
             @RequestBody RoleActionRequest request,
-            @RequestHeader("X-User-Id") String currentUserId) {
+            @io.swagger.v3.oas.annotations.Parameter(hidden = true) @RequestHeader("X-User-Id") String currentUserId) {
         chatRoomService.requireRoom(roomId, currentUserId);
         try {
             if (currentUserId == null || currentUserId.isBlank()) {
-                return ResponseEntity.badRequest().body(Map.of(
-                        "success", false,
-                        "error", "User ID is required in X-User-Id header"
-                ));
+                throw new org.springframework.web.server.ResponseStatusException(org.springframework.http.HttpStatus.BAD_REQUEST, "User ID is required in X-User-Id header");
             }
 
             System.out.println("👑 [ChatController] Role update request - Room: " + roomId + 
@@ -474,17 +458,11 @@ public class ChatController {
             throw e;
         } catch (RuntimeException e) {
             System.err.println("❌ [ChatController] Error updating role: " + e.getMessage());
-            return ResponseEntity.badRequest().body(Map.of(
-                    "success", false,
-                    "error", e.getMessage()
-            ));
+            throw new org.springframework.web.server.ResponseStatusException(org.springframework.http.HttpStatus.BAD_REQUEST, e.getMessage());
         } catch (Exception e) {
             System.err.println("❌ [ChatController] Unexpected error: " + e.getMessage());
             e.printStackTrace();
-            return ResponseEntity.status(500).body(Map.of(
-                    "success", false,
-                    "error", "Internal server error"
-            ));
+            throw new org.springframework.web.server.ResponseStatusException(org.springframework.http.HttpStatus.INTERNAL_SERVER_ERROR, "Unable to complete the chat operation");
         }
     }
 
@@ -498,14 +476,11 @@ public class ChatController {
     public ResponseEntity<Map<String, Object>> kickMember(
             @PathVariable("id") String roomId,
             @RequestBody KickMemberRequest request,
-            @RequestHeader("X-User-Id") String currentUserId) {
+            @io.swagger.v3.oas.annotations.Parameter(hidden = true) @RequestHeader("X-User-Id") String currentUserId) {
         chatRoomService.requireRoom(roomId, currentUserId);
         try {
             if (currentUserId == null || currentUserId.isBlank()) {
-                return ResponseEntity.badRequest().body(Map.of(
-                        "success", false,
-                        "error", "User ID is required in X-User-Id header"
-                ));
+                throw new org.springframework.web.server.ResponseStatusException(org.springframework.http.HttpStatus.BAD_REQUEST, "User ID is required in X-User-Id header");
             }
 
             System.out.println("👢 [ChatController] Kick request - Room: " + roomId + 
@@ -563,17 +538,11 @@ public class ChatController {
             throw e;
         } catch (RuntimeException e) {
             System.err.println("❌ [ChatController] Error kicking member: " + e.getMessage());
-            return ResponseEntity.badRequest().body(Map.of(
-                    "success", false,
-                    "error", e.getMessage()
-            ));
+            throw new org.springframework.web.server.ResponseStatusException(org.springframework.http.HttpStatus.BAD_REQUEST, e.getMessage());
         } catch (Exception e) {
             System.err.println("❌ [ChatController] Unexpected error: " + e.getMessage());
             e.printStackTrace();
-            return ResponseEntity.status(500).body(Map.of(
-                    "success", false,
-                    "error", "Internal server error"
-            ));
+            throw new org.springframework.web.server.ResponseStatusException(org.springframework.http.HttpStatus.INTERNAL_SERVER_ERROR, "Unable to complete the chat operation");
         }
     }
 
@@ -585,14 +554,11 @@ public class ChatController {
     @PutMapping("/rooms/{id}/leave")
     public ResponseEntity<Map<String, Object>> leaveGroup(
             @PathVariable("id") String roomId,
-            @RequestHeader("X-User-Id") String userId) {
+            @io.swagger.v3.oas.annotations.Parameter(hidden = true) @RequestHeader("X-User-Id") String userId) {
         chatRoomService.requireRoom(roomId, userId);
         try {
             if (userId == null || userId.isBlank()) {
-                return ResponseEntity.badRequest().body(Map.of(
-                        "success", false,
-                        "error", "User ID is required in X-User-Id header"
-                ));
+                throw new org.springframework.web.server.ResponseStatusException(org.springframework.http.HttpStatus.BAD_REQUEST, "User ID is required in X-User-Id header");
             }
 
             System.out.println("🚪 [ChatController] Leave request - Room: " + roomId + ", User: " + userId);
@@ -636,17 +602,11 @@ public class ChatController {
             throw e;
         } catch (RuntimeException e) {
             System.err.println("❌ [ChatController] Error leaving group: " + e.getMessage());
-            return ResponseEntity.badRequest().body(Map.of(
-                    "success", false,
-                    "error", e.getMessage()
-            ));
+            throw new org.springframework.web.server.ResponseStatusException(org.springframework.http.HttpStatus.BAD_REQUEST, e.getMessage());
         } catch (Exception e) {
             System.err.println("❌ [ChatController] Unexpected error: " + e.getMessage());
             e.printStackTrace();
-            return ResponseEntity.status(500).body(Map.of(
-                    "success", false,
-                    "error", "Internal server error"
-            ));
+            throw new org.springframework.web.server.ResponseStatusException(org.springframework.http.HttpStatus.INTERNAL_SERVER_ERROR, "Unable to complete the chat operation");
         }
     }
 
@@ -658,14 +618,11 @@ public class ChatController {
     @DeleteMapping("/rooms/{id}")
     public ResponseEntity<Map<String, Object>> deleteGroup(
             @PathVariable("id") String roomId,
-            @RequestHeader("X-User-Id") String userId) {
+            @io.swagger.v3.oas.annotations.Parameter(hidden = true) @RequestHeader("X-User-Id") String userId) {
         chatRoomService.requireRoom(roomId, userId);
         try {
             if (userId == null || userId.isBlank()) {
-                return ResponseEntity.badRequest().body(Map.of(
-                        "success", false,
-                        "error", "User ID is required in X-User-Id header"
-                ));
+                throw new org.springframework.web.server.ResponseStatusException(org.springframework.http.HttpStatus.BAD_REQUEST, "User ID is required in X-User-Id header");
             }
 
             System.out.println("🗑️ [ChatController] Delete group request - Room: " + roomId + ", User: " + userId);
@@ -696,17 +653,11 @@ public class ChatController {
             throw e;
         } catch (RuntimeException e) {
             System.err.println("❌ [ChatController] Error deleting group: " + e.getMessage());
-            return ResponseEntity.badRequest().body(Map.of(
-                    "success", false,
-                    "error", e.getMessage()
-            ));
+            throw new org.springframework.web.server.ResponseStatusException(org.springframework.http.HttpStatus.BAD_REQUEST, e.getMessage());
         } catch (Exception e) {
             System.err.println("❌ [ChatController] Unexpected error: " + e.getMessage());
             e.printStackTrace();
-            return ResponseEntity.status(500).body(Map.of(
-                    "success", false,
-                    "error", "Internal server error"
-            ));
+            throw new org.springframework.web.server.ResponseStatusException(org.springframework.http.HttpStatus.INTERNAL_SERVER_ERROR, "Unable to complete the chat operation");
         }
     }
 
@@ -720,21 +671,15 @@ public class ChatController {
     public ResponseEntity<Map<String, Object>> addMembers(
             @PathVariable("id") String roomId,
             @RequestBody AddMembersRequest request,
-            @RequestHeader("X-User-Id") String currentUserId) {
+            @io.swagger.v3.oas.annotations.Parameter(hidden = true) @RequestHeader("X-User-Id") String currentUserId) {
         chatRoomService.requireRoom(roomId, currentUserId);
         try {
             if (currentUserId == null || currentUserId.isBlank()) {
-                return ResponseEntity.badRequest().body(Map.of(
-                        "success", false,
-                        "error", "User ID is required in X-User-Id header"
-                ));
+                throw new org.springframework.web.server.ResponseStatusException(org.springframework.http.HttpStatus.BAD_REQUEST, "User ID is required in X-User-Id header");
             }
 
             if (request.getUserIds() == null || request.getUserIds().isEmpty()) {
-                return ResponseEntity.badRequest().body(Map.of(
-                        "success", false,
-                        "error", "User IDs are required"
-                ));
+                throw new org.springframework.web.server.ResponseStatusException(org.springframework.http.HttpStatus.BAD_REQUEST, "User IDs are required");
             }
 
             System.out.println("➕ [ChatController] Add members request - Room: " + roomId + 
@@ -792,17 +737,11 @@ public class ChatController {
             throw e;
         } catch (RuntimeException e) {
             System.err.println("❌ [ChatController] Error adding members: " + e.getMessage());
-            return ResponseEntity.badRequest().body(Map.of(
-                    "success", false,
-                    "error", e.getMessage()
-            ));
+            throw new org.springframework.web.server.ResponseStatusException(org.springframework.http.HttpStatus.BAD_REQUEST, e.getMessage());
         } catch (Exception e) {
             System.err.println("❌ [ChatController] Unexpected error: " + e.getMessage());
             e.printStackTrace();
-            return ResponseEntity.status(500).body(Map.of(
-                    "success", false,
-                    "error", "Internal server error"
-            ));
+            throw new org.springframework.web.server.ResponseStatusException(org.springframework.http.HttpStatus.INTERNAL_SERVER_ERROR, "Unable to complete the chat operation");
         }
     }
 
@@ -814,7 +753,7 @@ public class ChatController {
     @GetMapping("/messages/{messageId}/read-receipts")
     public ResponseEntity<?> getMessageReadReceipts(
             @PathVariable String messageId,
-            @RequestHeader("X-User-Id") String requestUserId) {
+            @io.swagger.v3.oas.annotations.Parameter(hidden = true) @RequestHeader("X-User-Id") String requestUserId) {
 
         try {
             ChatMessage message = chatMessageService.requireMessage(messageId, null, requestUserId);

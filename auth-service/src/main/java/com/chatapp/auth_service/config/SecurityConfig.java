@@ -28,6 +28,7 @@ public class SecurityConfig {
         http
                 .csrf(AbstractHttpConfigurer::disable)
                 .authorizeHttpRequests(auth -> auth
+                        .requestMatchers("/actuator/health", "/v3/api-docs").permitAll()
                         // Public endpoints: registration, login, verification
                         .requestMatchers("/api/auth/register", "/api/auth/login", "/api/auth/verify", "/api/auth/resend-verification").permitAll()
                         // Public endpoint for other services to query user by ID
@@ -45,6 +46,7 @@ public class SecurityConfig {
                         .requestMatchers("/api/users/**").authenticated()
                         // Protected endpoint: current user info
                         .requestMatchers("/api/auth/me").authenticated()
+                        .requestMatchers(org.springframework.http.HttpMethod.POST, "/internal/friend-profiles").permitAll()
                         .anyRequest().authenticated()
                 )
                 .sessionManagement(sess -> sess.sessionCreationPolicy(SessionCreationPolicy.STATELESS))

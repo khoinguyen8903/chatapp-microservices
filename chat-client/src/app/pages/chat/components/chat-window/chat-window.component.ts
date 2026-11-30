@@ -1597,7 +1597,7 @@ export class ChatWindowComponent implements OnInit, OnDestroy {
       },
       error: (err) => {
         console.error('❌ Error promoting user:', err);
-        alert(err.error?.error || 'Không thể thăng chức thành viên');
+        alert(err.error?.detail || err.error?.error || 'Không thể thăng chức thành viên');
       }
     });
   }
@@ -1618,7 +1618,7 @@ export class ChatWindowComponent implements OnInit, OnDestroy {
       },
       error: (err) => {
         console.error('❌ Error demoting user:', err);
-        alert(err.error?.error || 'Không thể bãi nhiệm thành viên');
+        alert(err.error?.detail || err.error?.error || 'Không thể bãi nhiệm thành viên');
       }
     });
   }
@@ -1683,7 +1683,7 @@ export class ChatWindowComponent implements OnInit, OnDestroy {
       },
       error: (err) => {
         console.error('❌ Error kicking member:', err);
-        alert(err.error?.error || 'Không thể mời thành viên khỏi nhóm');
+        alert(err.error?.detail || err.error?.error || 'Không thể mời thành viên khỏi nhóm');
       }
     });
   }
@@ -1712,7 +1712,7 @@ export class ChatWindowComponent implements OnInit, OnDestroy {
       },
       error: (err) => {
         console.error('❌ Error leaving group:', err);
-        alert(err.error?.error || 'Không thể rời nhóm');
+        alert(err.error?.detail || err.error?.error || 'Không thể rời nhóm');
       }
     });
   }
@@ -1779,7 +1779,7 @@ export class ChatWindowComponent implements OnInit, OnDestroy {
       },
       error: (err) => {
         console.error('❌ Error deleting group:', err);
-        alert(err.error?.error || 'Không thể giải tán nhóm');
+        alert(err.error?.detail || err.error?.error || 'Không thể giải tán nhóm');
       }
     });
   }

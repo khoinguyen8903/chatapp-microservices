@@ -1,8 +1,25 @@
 spring:
+  mvc:
+    problemdetails:
+      enabled: true
   data:
     redis:
       host: redis
       port: 6379
 
 app:
-  firebase-config: classpath:firebase-service-account.json
+  firebase:
+    enabled: false
+    config: file:/run/secrets/firebase-service-account.json
+springdoc:
+  paths-to-match: /api/notifications/token
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health
+  endpoint:
+    health:
+      show-details: never
+      show-components: never

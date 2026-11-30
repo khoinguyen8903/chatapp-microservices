@@ -2,6 +2,9 @@ server:
   port: 8082
 
 spring:
+  mvc:
+    problemdetails:
+      enabled: true
   application:
     name: chat-service
   data:
@@ -15,3 +18,15 @@ application:
   config:
     # Biến này sẽ hứng giá trị từ Docker (NOTIFICATION_SERVICE_URL)
     notification-url: ${NOTIFICATION_SERVICE_URL:http://localhost:8084}
+springdoc:
+  paths-to-match: /messages/**,/rooms/**
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health
+  endpoint:
+    health:
+      show-details: never
+      show-components: never

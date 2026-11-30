@@ -11,7 +11,7 @@ public class EmailService {
 
     private final JavaMailSender mailSender;
 
-    @Value("${spring.mail.username}")
+    @Value("${app.mail-from:noreply@chatify.test}")
     private String fromEmail;
 
     @Value("${app.verification-url}")
@@ -32,7 +32,6 @@ public class EmailService {
             String verificationLink = verificationBaseUrl + "?token=" + token;
             
             System.out.println("📧 Generating verification email for: " + username);
-            System.out.println("   Verification link: " + verificationLink);
             
             String emailBody = String.format(
                 "Hello %s,\n\n" +

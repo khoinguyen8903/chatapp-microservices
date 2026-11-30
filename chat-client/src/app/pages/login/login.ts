@@ -113,8 +113,8 @@ export class Login implements OnInit { // [MỚI] Implement OnInit
         },
         error: (err) => {
           this.isLoading.set(false);
-          if (err.status === 401 || err.status === 400) {
-             const errorMsg = err.error?.error || err.error?.message || 'Sai tài khoản hoặc mật khẩu.';
+          if ([400, 401, 403].includes(err.status)) {
+             const errorMsg = err.error?.detail || err.error?.error || err.error?.message || 'Sai tài khoản hoặc mật khẩu.';
              this.globalError.set(errorMsg);
           } else {
              this.globalError.set('Lỗi kết nối đến máy chủ.');
@@ -144,8 +144,12 @@ export class Login implements OnInit { // [MỚI] Implement OnInit
         error: (err) => {
           this.isLoading.set(false);
           
-          if (err.status === 400 && err.error) {
-            const serverErrors = err.error;
+          if ([400, 409].includes(err.status) && err.error) {
+            const serverErrors = err.error.errors ?? err.error;
+            if (err.error.detail && !err.error.errors) {
+              this.globalError.set(err.error.detail);
+              return;
+            }
             
             // Xử lý lỗi chung
             if (serverErrors.error) {

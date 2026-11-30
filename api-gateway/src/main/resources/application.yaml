@@ -1,5 +1,6 @@
 server:
   port: 8080
+  forward-headers-strategy: framework
 
 logging:
   level:
@@ -29,6 +30,48 @@ spring:
             allowCredentials: true
 
       routes:
+        - id: docs-auth
+          uri: http://auth-service:8081
+          predicates:
+            - Path=/v3/api-docs/auth,/v3/api-docs
+            - Method=GET
+          filters:
+            - SetPath=/v3/api-docs
+        - id: docs-chat
+          uri: http://chat-service:8082
+          predicates:
+            - Path=/v3/api-docs/chat
+            - Method=GET
+          filters:
+            - SetPath=/v3/api-docs
+        - id: docs-media
+          uri: http://media-service:8083
+          predicates:
+            - Path=/v3/api-docs/media
+            - Method=GET
+          filters:
+            - SetPath=/v3/api-docs
+        - id: docs-friend
+          uri: http://friend-service:8085
+          predicates:
+            - Path=/v3/api-docs/friend
+            - Method=GET
+          filters:
+            - SetPath=/v3/api-docs
+        - id: docs-notification
+          uri: http://notification-service:8080
+          predicates:
+            - Path=/v3/api-docs/notification
+            - Method=GET
+          filters:
+            - SetPath=/v3/api-docs
+        - id: auth-me
+          uri: http://auth-service:8081
+          predicates:
+            - Path=/api/auth/me
+          filters:
+            - AuthenticationFilter
+
         # 1. AUTH SERVICE
         - id: auth-service
           uri: http://auth-service:8081
@@ -118,3 +161,31 @@ jwt:
 eureka:
   client:
     enabled: false
+springdoc:
+  swagger-ui:
+    disable-swagger-default-url: true
+    urls-primary-name: auth
+    urls:
+      - name: auth
+        url: /v3/api-docs/auth
+      - name: chat
+        url: /v3/api-docs/chat
+      - name: media
+        url: /v3/api-docs/media
+      - name: friend
+        url: /v3/api-docs/friend
+      - name: notification
+        url: /v3/api-docs/notification
+
+management:
+  health:
+    discoveryComposite:
+      enabled: false
+  endpoints:
+    web:
+      exposure:
+        include: health
+  endpoint:
+    health:
+      show-details: never
+      show-components: never

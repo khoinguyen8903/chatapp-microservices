@@ -34,12 +34,12 @@ public class MediaController {
     }
 
     @PostMapping("/api/v1/media/upload")
-    public Map<String, Object> upload(@RequestParam MultipartFile file, @RequestHeader("X-User-Id") String user) {
+    public Map<String, Object> upload(@RequestParam MultipartFile file, @io.swagger.v3.oas.annotations.Parameter(hidden = true) @RequestHeader("X-User-Id") String user) {
         return store(file, user, "CHAT");
     }
 
     @PostMapping("/api/v1/media/avatar")
-    public Map<String, Object> uploadAvatar(@RequestParam MultipartFile file, @RequestHeader("X-User-Id") String user) {
+    public Map<String, Object> uploadAvatar(@RequestParam MultipartFile file, @io.swagger.v3.oas.annotations.Parameter(hidden = true) @RequestHeader("X-User-Id") String user) {
         if (file.getContentType() == null || !AVATAR_TYPES.contains(file.getContentType())) {
             throw new ResponseStatusException(HttpStatus.UNSUPPORTED_MEDIA_TYPE);
         }
@@ -61,7 +61,7 @@ public class MediaController {
     }
 
     @GetMapping("/chatapp-files/{key}")
-    public ResponseEntity<Resource> download(@PathVariable String key, @RequestHeader("X-User-Id") String caller) throws Exception {
+    public ResponseEntity<Resource> download(@PathVariable String key, @io.swagger.v3.oas.annotations.Parameter(hidden = true) @RequestHeader("X-User-Id") String caller) throws Exception {
         MediaFile file = files.findByFileName(key).orElseThrow(() -> new ResponseStatusException(HttpStatus.FORBIDDEN));
         if ("AVATAR".equals(file.getPurpose()) || file.getUploaderId() == null || !Boolean.TRUE.equals(
                 chat.get().uri("/internal/attachment/read?url={url}&sender={sender}&caller={caller}",
@@ -71,6 +71,7 @@ public class MediaController {
         return serve(file);
     }
 
+    @io.swagger.v3.oas.annotations.security.SecurityRequirements
     @GetMapping("/avatars/{key}")
     public ResponseEntity<Resource> avatar(@PathVariable String key) throws Exception {
         MediaFile file = files.findByFileName(key).filter(f -> "AVATAR".equals(f.getPurpose()))
@@ -80,6 +81,7 @@ public class MediaController {
 
     public record Profile(String avatarUrl) {}
 
+    @io.swagger.v3.oas.annotations.security.SecurityRequirements
     @GetMapping("/avatars/legacy/{owner}/{key}")
     public ResponseEntity<Resource> legacyAvatar(@PathVariable String owner, @PathVariable String key) throws Exception {
         var candidate = files.findByFileName(key).filter(file -> file.getPurpose() == null

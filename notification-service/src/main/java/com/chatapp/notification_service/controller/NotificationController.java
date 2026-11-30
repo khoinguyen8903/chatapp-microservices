@@ -19,7 +19,7 @@ public class NotificationController {
     private NotificationService notificationService;
 
     @PostMapping("/token")
-    public ResponseEntity<String> registerToken(@RequestBody Map<String, String> payload, @RequestHeader("X-User-Id") String userId) {
+    public ResponseEntity<String> registerToken(@RequestBody Map<String, String> payload, @io.swagger.v3.oas.annotations.Parameter(hidden = true) @RequestHeader("X-User-Id") String userId) {
         if (payload.get("userId") != null && !userId.equals(payload.get("userId"))) {
             return ResponseEntity.status(403).build();
         }

@@ -11,6 +11,8 @@ import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import com.chatapp.auth_service.exception.AccountProblem;
+import org.springframework.http.HttpStatus;
 import java.util.UUID;
 
 @Service
@@ -35,11 +37,11 @@ public class AuthService {
     public String register(RegisterRequest req) {
         // Kiểm tra tồn tại trước khi đăng ký
         if (userRepository.existsByUsername(req.getUsername())) {
-            throw new IllegalArgumentException("Username already exists");
+            throw new AccountProblem(HttpStatus.CONFLICT, "Username already exists");
         }
 
         if (userRepository.existsByEmail(req.getEmail())) {
-            throw new IllegalArgumentException("Email already exists");
+            throw new AccountProblem(HttpStatus.CONFLICT, "Email already exists");
         }
 
         // Generate verification token
@@ -63,15 +65,15 @@ public class AuthService {
 
     public LoginResponse login(LoginRequest req) {
         User user = userRepository.findByUsername(req.getUsername())
-                .orElseThrow(() -> new IllegalArgumentException("Invalid username or password"));
+                .orElseThrow(() -> new AccountProblem(HttpStatus.UNAUTHORIZED, "Invalid username or password"));
 
         if (!passwordEncoder.matches(req.getPassword(), user.getPassword())) {
-            throw new IllegalArgumentException("Invalid username or password");
+            throw new AccountProblem(HttpStatus.UNAUTHORIZED, "Invalid username or password");
         }
 
         // Check if email is verified
         if (!user.getIsActive()) {
-            throw new IllegalArgumentException("Please verify your email before logging in");
+            throw new AccountProblem(HttpStatus.FORBIDDEN, "Please verify your email before logging in");
         }
 
         String token = jwtService.generateToken(user);
@@ -110,11 +112,9 @@ public class AuthService {
     // Email verification
     @Transactional
     public boolean verifyEmail(String token) {
-        System.out.println("🔍 Verifying email with token: " + token);
 
         User user = userRepository.findByVerificationToken(token)
                 .orElseThrow(() -> {
-                    System.err.println("❌ Invalid verification token: " + token);
                     return new IllegalArgumentException("Invalid verification token");
                 });
 
@@ -163,7 +163,7 @@ public class AuthService {
     @Transactional
     public User updateProfile(String userId, String fullName, String phone, String bio, String avatarUrl) {
         User user = userRepository.findById(userId)
-                .orElseThrow(() -> new IllegalArgumentException("User not found"));
+                .orElseThrow(() -> new AccountProblem(HttpStatus.NOT_FOUND, "User not found"));
 
         if (fullName != null && !fullName.isEmpty()) {
             user.setFullName(fullName);
@@ -183,7 +183,7 @@ public class AuthService {
 
     public User getProfile(String userId) {
         return userRepository.findById(userId)
-                .orElseThrow(() -> new IllegalArgumentException("User not found"));
+                .orElseThrow(() -> new AccountProblem(HttpStatus.NOT_FOUND, "User not found"));
     }
 
     /**

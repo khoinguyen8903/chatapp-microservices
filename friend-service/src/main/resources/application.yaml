@@ -2,16 +2,22 @@ server:
   port: 8085
 
 spring:
+  mvc:
+    problemdetails:
+      enabled: true
   application:
     name: friend-service
   datasource:
+    hikari:
+      minimum-idle: 1
+      maximum-pool-size: 6
     url: jdbc:postgresql://friend-db:5432/frienddb?options=-c%20timezone=Asia/Ho_Chi_Minh
     username: ${SPRING_DATASOURCE_USERNAME:postgres}
-    password: ${SPRING_DATASOURCE_PASSWORD:123456}
+    password: ${SPRING_DATASOURCE_PASSWORD}
   jpa:
     hibernate:
-      ddl-auto: update
-    show-sql: true
+      ddl-auto: validate
+    show-sql: false
     properties:
       hibernate:
         dialect: org.hibernate.dialect.PostgreSQLDialect
@@ -40,3 +46,16 @@ logging:
     com.chatapp: INFO
     org.springframework: INFO
 
+
+springdoc:
+  paths-to-match: /api/friends/**
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health
+  endpoint:
+    health:
+      show-details: never
+      show-components: never

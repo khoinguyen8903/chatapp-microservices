@@ -93,6 +93,7 @@ public class UserController {
      * Returns basic user info (id, username, fullName, avatarUrl) compatible with UserDTO
      * NOTE: This must be declared BEFORE /{userId}/profile to avoid path mapping conflicts
      */
+    @io.swagger.v3.oas.annotations.Hidden
     @GetMapping(value = "/{userId}", headers = "Accept=application/json")
     public ResponseEntity<UserResponse> getUserById(@PathVariable String userId) {
         try {

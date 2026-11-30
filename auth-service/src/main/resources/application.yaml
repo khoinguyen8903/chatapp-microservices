@@ -1,15 +1,21 @@
 spring:
+  mvc:
+    problemdetails:
+      enabled: true
   datasource:
+    hikari:
+      minimum-idle: 1
+      maximum-pool-size: 6
     # LƯU Ý: Nếu chạy trong Docker, localhost phải đổi thành postgres-db
     url: jdbc:postgresql://postgres-db:5432/authdb?options=-c%20timezone=Asia/Ho_Chi_Minh
     username: ${SPRING_DATASOURCE_USERNAME:postgres}
-    password: ${SPRING_DATASOURCE_PASSWORD:123456}
+    password: ${SPRING_DATASOURCE_PASSWORD}
 
   # PHẢI NẰM TRONG SPRING
   jpa:
     hibernate:
-      ddl-auto: update
-    show-sql: true
+      ddl-auto: validate
+    show-sql: false
     properties:
       hibernate:
         dialect: org.hibernate.dialect.PostgreSQLDialect
@@ -20,8 +26,8 @@ spring:
   mail:
     host: smtp.gmail.com
     port: 587
-    username: ${MAIL_USERNAME:your-email@gmail.com}
-    password: ${MAIL_PASSWORD:your-app-password}
+    username: ${MAIL_USERNAME:}
+    password: ${MAIL_PASSWORD:}
     properties:
       mail:
         smtp:
@@ -53,3 +59,15 @@ app:
   # This is the link users will click in their email
   # Format: http://localhost:8081/api/auth/verify?token=...
   verification-url: ${APP_BASE_URL:http://localhost:8081}/api/auth/verify
+springdoc:
+  paths-to-match: /api/auth/**,/api/users/**
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health
+  endpoint:
+    health:
+      show-details: never
+      show-components: never

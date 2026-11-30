@@ -127,7 +127,7 @@ export class AddMemberModalComponent implements OnDestroy {
       },
       error: (err) => {
         console.error('Error adding members:', err);
-        alert(err.error?.error || 'Không thể thêm thành viên');
+        alert(err.error?.detail || err.error?.error || 'Không thể thêm thành viên');
         this.isAdding = false;
       }
     });

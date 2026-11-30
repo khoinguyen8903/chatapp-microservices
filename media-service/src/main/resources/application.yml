@@ -2,21 +2,27 @@ server:
   port: 8083
 
 spring:
+  mvc:
+    problemdetails:
+      enabled: true
   application:
     name: media-service
 
   # Cấu hình Database
   datasource:
+    hikari:
+      minimum-idle: 1
+      maximum-pool-size: 6
     url: ${SPRING_DATASOURCE_URL:jdbc:postgresql://postgres:5432/mediadb?options=-c%20timezone=Asia/Ho_Chi_Minh}
     # Lưu ý: Nếu chạy Docker thì host là 'postgres', chạy local là 'localhost'
     username: ${SPRING_DATASOURCE_USERNAME:postgres}
-    password: ${SPRING_DATASOURCE_PASSWORD:123456}
+    password: ${SPRING_DATASOURCE_PASSWORD}
     driver-class-name: org.postgresql.Driver
 
   jpa:
     hibernate:
-      ddl-auto: update
-    show-sql: true
+      ddl-auto: validate
+    show-sql: false
     properties:
       hibernate:
         dialect: org.hibernate.dialect.PostgreSQLDialect
@@ -39,8 +45,20 @@ minio:
   
   # URL Public trả về cho Frontend (Phải là domain của Gateway)
   # Frontend sẽ gọi link này -> Gateway -> MinIO
-  public-url: ${MINIO_PUBLIC_URL:https://api.chatify.asia}
+  public-url: ${MINIO_PUBLIC_URL:http://localhost:3000}
 
   access-key: ${MINIO_ACCESS_KEY}
   secret-key: ${MINIO_SECRET_KEY}
   bucket-name: ${MINIO_BUCKET:chatapp-files}
+springdoc:
+  paths-to-match: /api/v1/media/**,/chatapp-files/**,/avatars/**
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health
+  endpoint:
+    health:
+      show-details: never
+      show-components: never

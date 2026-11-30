@@ -28,12 +28,14 @@ public class AuthController {
         this.svc = svc;
     }
 
+    @io.swagger.v3.oas.annotations.security.SecurityRequirements
     @PostMapping("/register")
     public ResponseEntity<?> register(@Valid @RequestBody RegisterRequest req) {
         String userId = svc.register(req);
-        return ResponseEntity.ok().body("{\"userId\":\"" + userId + "\"}");
+        return ResponseEntity.ok(Map.of("userId", userId));
     }
 
+    @io.swagger.v3.oas.annotations.security.SecurityRequirements
     @PostMapping("/login")
     public ResponseEntity<LoginResponse> login(@Valid @RequestBody LoginRequest req) {
         LoginResponse res = svc.login(req);
@@ -63,6 +65,7 @@ public class AuthController {
     }
 
     // API kiểm tra user tồn tại & trả về ID (Dùng khi tìm kiếm để tạo chat mới)
+    @io.swagger.v3.oas.annotations.security.SecurityRequirements
     @GetMapping("/check/{username}")
     public ResponseEntity<?> checkUserExists(@PathVariable String username) {
         // Gọi hàm tìm user (trả về entity User đầy đủ)
@@ -76,13 +79,13 @@ public class AuthController {
                     "username", user.getUsername() // Tên chuẩn trong DB
             ));
         } else {
-            return ResponseEntity.status(HttpStatus.NOT_FOUND)
-                    .body(Map.of("error", "User not found"));
+            throw new org.springframework.web.server.ResponseStatusException(HttpStatus.NOT_FOUND, "User not found");
         }
     }
 
     // --- MỚI THÊM: API lấy thông tin user theo ID ---
     // API này giúp Frontend đổi UUID (ví dụ: 56f9...) thành tên hiển thị (ví dụ: admin)
+    @io.swagger.v3.oas.annotations.security.SecurityRequirements
     @GetMapping("/users/{userId}")
     public ResponseEntity<UserProfileResponse> getUserById(@PathVariable String userId) {
         User user = svc.findUserById(userId);
@@ -92,14 +95,14 @@ public class AuthController {
             UserProfileResponse response = svc.mapToProfileResponse(user);
             return ResponseEntity.ok(response);
         } else {
-            return ResponseEntity.status(HttpStatus.NOT_FOUND).build();
+            throw new org.springframework.web.server.ResponseStatusException(HttpStatus.NOT_FOUND, "User not found");
         }
     }
 
     // --- EMAIL VERIFICATION ENDPOINTS ---
+    @io.swagger.v3.oas.annotations.security.SecurityRequirements
     @GetMapping("/verify")
     public ResponseEntity<Void> verifyEmail(@RequestParam("token") String token) {
-        System.out.println("🔗 Verification request received with token: " + token);
         
         try {
             svc.verifyEmail(token);
@@ -134,12 +137,13 @@ public class AuthController {
         }
     }
 
+    @io.swagger.v3.oas.annotations.security.SecurityRequirements
     @PostMapping("/resend-verification")
     public ResponseEntity<?> resendVerificationEmail(@RequestBody Map<String, String> request) {
         try {
             String email = request.get("email");
             if (email == null || email.isEmpty()) {
-                return ResponseEntity.badRequest().body(Map.of("error", "Email is required"));
+                throw new IllegalArgumentException("Email is required");
             }
             svc.resendVerificationEmail(email);
             return ResponseEntity.ok(Map.of(
@@ -147,10 +151,7 @@ public class AuthController {
                 "message", "Verification email resent successfully"
             ));
         } catch (IllegalArgumentException e) {
-            return ResponseEntity.badRequest().body(Map.of(
-                "success", false,
-                "error", e.getMessage()
-            ));
+            throw e;
         }
     }
 }
