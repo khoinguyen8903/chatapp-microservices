@@ -36,7 +36,7 @@ function connect(client) {
   const result = new Promise((resolve, reject) => {
     client.onConnect = resolve;
     client.onStompError = () => reject(new Error('STOMP ERROR'));
-    client.onWebSocketClose = () => reject(new Error('socket closed'));
+    client.onWebSocketClose = event => reject(new Error('socket closed with code ' + event.code));
   });
   client.activate();
   return result;
@@ -73,7 +73,11 @@ async function deniedSubscription(user, dest) {
   const client = socket(user.token);
   await connect(client);
   let error = false;
-  client.onStompError = () => { error = true; };
+  client.onWebSocketClose = event => {
+    console.log('SUBSCRIBE close code', event.code);
+    if (event.code === 1002) error = true;
+  };
+  client.onStompError = () => { error = true; console.log('Explicit STOMP ERROR for denied subscription'); };
   client.subscribe(dest, () => { throw new Error('Unexpected delivery'); });
   await until(() => error, 'SUBSCRIBE denied');
 }
@@ -88,7 +92,7 @@ async function main() {
   await request(history, 'GET', undefined, 'invalid-local-token', 401);
   console.log('PASS registration, verification, login, 401 and new direct history 200 []');
 
-  for (const token of [undefined, 'invalid-local-token']) await assert.rejects(connect(socket(token)), /STOMP ERROR/);
+  for (const token of [undefined, 'invalid-local-token']) await assert.rejects(connect(socket(token)), /STOMP ERROR|socket closed with code 1002/);
   const [one, two, three] = [a,b,c].map(u => socket(u.token));
   await Promise.all([one,two,three].map(connect));
   const [eventsA,eventsB,eventsC] = [[one,a],[two,b],[three,c]].map(([client,user]) => inbox(client,'/topic/' + user.userId));

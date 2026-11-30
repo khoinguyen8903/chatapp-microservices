@@ -1,0 +1,10 @@
+services:
+  postgres-db:
+    networks: [app-network, chat-internal]
+    ports: ["127.0.0.1:45432:5432"]
+  chat-mongo:
+    networks: [app-network, chat-internal]
+    ports: ["127.0.0.1:47017:27017"]
+  minio:
+    networks: [app-network, chat-internal]
+    ports: ["127.0.0.1:49001:9000"]

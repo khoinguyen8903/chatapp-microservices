@@ -8,7 +8,7 @@ from pathlib import Path
 parser = argparse.ArgumentParser()
 parser.add_argument("--history", action="store_true")
 args = parser.parse_args()
-assignment = re.compile(r"""(?im)^\s*(?:-\s*)?(?:["']?)(MAIL_PASSWORD|SMTP_PASSWORD|POSTGRES_PASSWORD|SPRING_DATASOURCE_PASSWORD|MINIO_ROOT_PASSWORD|MINIO_SECRET_KEY|MINIO_ACCESS_KEY|JWT_SECRET|TUNNEL_TOKEN|password|secret|access-key|secret-key)["']?\s*[:=]\s*([^\r\n#]+)""")
+assignment = re.compile(r"""(?im)^\s*(?:-\s*)?(?:["']?)(SPRING_MAIL_PASSWORD|MAIL_PASSWORD|SMTP_PASSWORD|POSTGRES_PASSWORD|SPRING_DATASOURCE_PASSWORD|MINIO_ROOT_PASSWORD|MINIO_SECRET_KEY|MINIO_ACCESS_KEY|JWT_SECRET|TUNNEL_TOKEN|password|secret|access-key|secret-key)["']?[ \t]*[:=][ \t]*([^\r\n#]+)""")
 keys = {
     "private key": re.compile(r"-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----"),
     "cloud access key": re.compile(r"\bAKIA[0-9A-Z]{16}\b"),
@@ -27,8 +27,10 @@ def matches(data):
             continue
         if value.startswith("${"):
             fallback = re.fullmatch(r"\$\{\w+:([^?}][^}]*)}", value)
-            if fallback and not fallback.group(1).startswith("$"):
+            if fallback and fallback.group(1) != "-" and not fallback.group(1).startswith("$"):
                 findings.add(name + " literal fallback")
+        elif name.upper() in {"SPRING_MAIL_PASSWORD", "MAIL_PASSWORD", "SMTP_PASSWORD"} and re.fullmatch(r"[\w.-]+(?: [\w.-]+)*", value):
+            findings.add(name)
         elif value.startswith(("{", "$", "this.", "process.", "secrets.", "new ", "val.", "config.")) or " " in value or "(" in value or value.endswith(";"):
             continue
         elif re.fullmatch(r"[A-Za-z0-9+/=_@.!:-]+", value):

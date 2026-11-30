@@ -13,12 +13,16 @@ async function run() {
     const [invite] = await (await call(peer,'/api/friends/requests/received')).json();
     await call(peer,'/api/friends/requests/'+invite.id+'/accept','PUT',{});
   }
+  await new Promise(resolve => setTimeout(resolve, 2200));
   const start = new Date().toISOString();
-  const list = await (await call(owner, '/api/friends')).json();
+  const response = await call(owner, '/api/friends');
+  const serverSecond = response.headers.get('date');
+  const list = await response.json();
   const end = new Date().toISOString();
   assert.deepEqual(list.map(f=>f.friendId).sort(),peers.map(p=>p.userId).sort());
+  await new Promise(resolve => setTimeout(resolve, 2200));
   const recommendations = await (await call(owner, '/api/friends/recommendations')).json();
   assert.ok(Array.isArray(recommendations));
-  console.log(JSON.stringify({start,end,friends:list.length,recommendations:recommendations.length}));
+  console.log(JSON.stringify({start,end,serverSecond,friends:list.length,recommendations:recommendations.length}));
 }
 run().catch(e=>{console.error(e.message);process.exitCode=1;});

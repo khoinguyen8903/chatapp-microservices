@@ -1,0 +1,35 @@
+services:
+  # Existing containers supply these dependencies on chatify_live_data.
+  postgres-db: {profiles: [standalone-data]}
+  media-db: {profiles: [standalone-data]}
+  friend-db: {profiles: [standalone-data]}
+  minio: {profiles: [standalone-data]}
+  chat-mongo: {profiles: [standalone-data]}
+  redis: {profiles: [standalone-data]}
+  mailpit: {profiles: [standalone-data]}
+  auth-service:
+    depends_on: !reset {}
+  media-service:
+    depends_on: !reset {}
+  chat-service:
+    depends_on: !reset {}
+  notification-service:
+    depends_on: !reset {}
+  friend-service:
+    depends_on: !override
+      auth-service: {condition: service_healthy}
+  frontend:
+    networks:
+      app-network: {}
+      release-edge:
+        aliases: [candidate-frontend]
+networks:
+  app-network:
+    external: true
+    name: chatify_live_apps
+  chat-internal:
+    external: true
+    name: chatify_live_data
+  release-edge:
+    external: true
+    name: chatify_live_edge
