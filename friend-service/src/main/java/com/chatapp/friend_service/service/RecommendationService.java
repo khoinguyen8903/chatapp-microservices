@@ -60,41 +60,16 @@ public class RecommendationService {
         var blockedUsers = blockedUserRepository.findByBlockerId(currentUserId);
         blockedUsers.forEach(b -> excludedUserIds.add(b.getBlockedId()));
 
-        // Get friends of friends (for mutual friends)
-        Set<String> friendsOfFriends = new HashSet<>();
-        friendships.forEach(f -> {
-            var friendFriends = friendshipRepository.findByUserIdAndStatus(
-                    f.getFriendId(), com.chatapp.friend_service.enums.FriendStatus.ACCEPTED
-            );
-            friendFriends.forEach(ff -> {
-                if (!excludedUserIds.contains(ff.getFriendId())) {
-                    friendsOfFriends.add(ff.getFriendId());
-                }
-            });
-        });
+        var owners = friendships.stream().map(f -> f.getFriendId()).toList();
+        if (owners.isEmpty()) return List.of();
+        var candidates = friendshipRepository.findFriendIdsForOwners(owners, com.chatapp.friend_service.enums.FriendStatus.ACCEPTED)
+                .stream().filter(id -> !excludedUserIds.contains(id)).sorted().limit(10).toList();
+        if (candidates.isEmpty()) return List.of();
+        return authClient.getProfiles(candidates).stream()
+                .map(profile -> RecommendationDTO.builder().user(profile.toUserDTO())
+                        .mutualFriends(List.of()).reason("Friend of a friend").build())
+                .toList();
 
-        // Convert to recommendation DTOs
-        List<RecommendationDTO> recommendations = friendsOfFriends.stream()
-                .limit(10) // Limit to 10 recommendations
-                .map(userId -> {
-                    try {
-                        var userResponse = authClient.getUserById(userId);
-                        var userDTO = userResponse.toUserDTO();
-
-                        return RecommendationDTO.builder()
-                                .user(userDTO)
-                                .mutualFriends(List.of()) // Could calculate actual mutual friends
-                                .reason("Friend of a friend")
-                                .build();
-                    } catch (Exception e) {
-                        log.error("Failed to fetch user info: {}", userId, e);
-                        return null;
-                    }
-                })
-                .filter(Objects::nonNull)
-                .collect(Collectors.toList());
-
-        return recommendations;
     }
 
     public List<UserDTO> searchUsers(String keyword) {

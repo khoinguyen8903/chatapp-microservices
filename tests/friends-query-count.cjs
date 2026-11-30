@@ -17,6 +17,8 @@ async function run() {
   const list = await (await call(owner, '/api/friends')).json();
   const end = new Date().toISOString();
   assert.deepEqual(list.map(f=>f.friendId).sort(),peers.map(p=>p.userId).sort());
-  console.log(JSON.stringify({start,end,friends:list.length}));
+  const recommendations = await (await call(owner, '/api/friends/recommendations')).json();
+  assert.ok(Array.isArray(recommendations));
+  console.log(JSON.stringify({start,end,friends:list.length,recommendations:recommendations.length}));
 }
 run().catch(e=>{console.error(e.message);process.exitCode=1;});
