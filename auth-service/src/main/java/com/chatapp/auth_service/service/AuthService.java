@@ -13,6 +13,8 @@ import org.springframework.transaction.annotation.Transactional;
 
 import com.chatapp.auth_service.exception.AccountProblem;
 import org.springframework.http.HttpStatus;
+import java.time.Duration;
+import java.time.Instant;
 import java.util.UUID;
 
 @Service
@@ -45,7 +47,7 @@ public class AuthService {
         }
 
         // Generate verification token
-        String verificationToken = UUID.randomUUID().toString();
+        String verificationToken = newVerificationToken();
 
         User user = User.builder()
                 .username(req.getUsername())
@@ -101,12 +103,17 @@ public class AuthService {
         return userRepository.findById(userId).orElse(null);
     }
 
-    // Search users by username or email (for add member feature)
+    // Search users by username (for add member feature)
     public java.util.List<User> searchUsers(String query) {
         if (query == null || query.trim().isEmpty()) {
             return new java.util.ArrayList<>();
         }
         return userRepository.searchUsers(query.trim());
+    }
+
+    private String newVerificationToken() {
+        long expiresAt = Instant.now().plus(Duration.ofHours(24)).toEpochMilli();
+        return UUID.randomUUID() + "-" + Long.toHexString(expiresAt);
     }
 
     // Email verification
@@ -117,6 +124,14 @@ public class AuthService {
                 .orElseThrow(() -> {
                     return new IllegalArgumentException("Invalid verification token");
                 });
+
+        // Legacy tokens (including bare UUIDs) have no suffix after the UUID.
+        if (token.length() > 36 && token.charAt(36) == '-') {
+            long expiresAt = Long.parseLong(token.substring(37), 16);
+            if (System.currentTimeMillis() >= expiresAt) {
+                throw new AccountProblem(HttpStatus.BAD_REQUEST, "Verification token has expired");
+            }
+        }
 
         System.out.println("👤 Found user: " + user.getUsername() + " (Current active status: " + user.getIsActive() + ")");
 
@@ -151,7 +166,7 @@ public class AuthService {
         }
 
         // Generate new token
-        String newToken = UUID.randomUUID().toString();
+        String newToken = newVerificationToken();
         user.setVerificationToken(newToken);
         userRepository.save(user);
 
@@ -191,16 +206,18 @@ public class AuthService {
      * This prevents Jackson circular reference issues
      */
     public UserProfileResponse mapToProfileResponse(User user) {
-        if (user == null) {
-            return null;
-        }
+        return user == null ? null : mapToProfileResponse(user, user.getId());
+    }
+
+    public UserProfileResponse mapToProfileResponse(User user, String callerId) {
+        boolean owner = callerId != null && callerId.equals(user.getId());
 
         return UserProfileResponse.builder()
                 .id(user.getId())
                 .username(user.getUsername())
                 .fullName(user.getFullName())
-                .email(user.getEmail())
-                .phone(user.getPhone())
+                .email(owner ? user.getEmail() : null)
+                .phone(owner ? user.getPhone() : null)
                 .bio(user.getBio())
                 .avatarUrl(user.getAvatarUrl())
                 .isActive(user.getIsActive())

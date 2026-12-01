@@ -13,6 +13,8 @@ public class FriendProfilesController {
 
     @PostMapping("/internal/friend-profiles")
     public List<UserResponse> profiles(@RequestBody List<String> ids) {
-        return users.findFriendProfiles(ids);
+        return users.findAllById(ids).stream()
+                .map(user -> new UserResponse(user.getId(), user.getUsername(), user.getFullName(), user.getAvatarUrl()))
+                .toList();
     }
 }

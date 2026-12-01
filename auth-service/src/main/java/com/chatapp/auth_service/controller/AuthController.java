@@ -13,6 +13,7 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 
 import java.net.URI;
+import java.security.Principal;
 import java.util.Map;
 
 @RestController
@@ -85,14 +86,13 @@ public class AuthController {
 
     // --- MỚI THÊM: API lấy thông tin user theo ID ---
     // API này giúp Frontend đổi UUID (ví dụ: 56f9...) thành tên hiển thị (ví dụ: admin)
-    @io.swagger.v3.oas.annotations.security.SecurityRequirements
     @GetMapping("/users/{userId}")
-    public ResponseEntity<UserProfileResponse> getUserById(@PathVariable String userId) {
+    public ResponseEntity<UserProfileResponse> getUserById(@PathVariable String userId, Principal caller) {
         User user = svc.findUserById(userId);
 
         if (user != null) {
             // Use DTO to prevent Jackson circular reference
-            UserProfileResponse response = svc.mapToProfileResponse(user);
+            UserProfileResponse response = svc.mapToProfileResponse(user, caller.getName());
             return ResponseEntity.ok(response);
         } else {
             throw new org.springframework.web.server.ResponseStatusException(HttpStatus.NOT_FOUND, "User not found");
@@ -115,6 +115,8 @@ public class AuthController {
                     .location(URI.create(redirectUrl))
                     .build();
                     
+        } catch (com.chatapp.auth_service.exception.AccountProblem problem) {
+            throw problem;
         } catch (IllegalArgumentException e) {
             // Failure: redirect to frontend login page with error parameter
             String redirectUrl = frontendUrl + "/login?error=verification_failed";

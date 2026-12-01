@@ -130,12 +130,12 @@ public class UserController {
         if (user == null) {
             return ResponseEntity.notFound().build();
         }
-        return ResponseEntity.ok(authService.mapToProfileResponse(user));
+        return ResponseEntity.ok(authService.mapToProfileResponse(user, getAuthenticatedUserId()));
     }
 
     /**
      * GET /api/users/search?keyword=...
-     * Search users by username or email (for add member feature)
+     * Search users by username (for add member feature)
      * Returns list of UserResponse objects (id, username, fullName, avatarUrl)
      */
     @GetMapping("/search")
@@ -146,7 +146,9 @@ public class UserController {
             }
 
             java.util.List<User> users = authService.searchUsers(keyword);
+            String callerId = getAuthenticatedUserId();
             java.util.List<UserResponse> responses = users.stream()
+                    .filter(user -> !user.getId().equals(callerId))
                     .map(user -> new UserResponse(
                             user.getId(),
                             user.getUsername(),

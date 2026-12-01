@@ -8,6 +8,8 @@ import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.annotation.web.configuration.EnableWebSecurity;
 import org.springframework.security.config.annotation.web.configurers.AbstractHttpConfigurer;
 import org.springframework.security.config.http.SessionCreationPolicy;
+import org.springframework.http.HttpStatus;
+import org.springframework.security.web.authentication.HttpStatusEntryPoint;
 import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.security.web.authentication.UsernamePasswordAuthenticationFilter;
 
@@ -31,8 +33,8 @@ public class SecurityConfig {
                         .requestMatchers("/actuator/health", "/v3/api-docs").permitAll()
                         // Public endpoints: registration, login, verification
                         .requestMatchers("/api/auth/register", "/api/auth/login", "/api/auth/verify", "/api/auth/resend-verification").permitAll()
-                        // Public endpoint for other services to query user by ID
-                        .requestMatchers("/api/auth/users/**", "/api/auth/check/**").permitAll()
+                        .requestMatchers("/api/auth/check/**").permitAll()
+                        .requestMatchers("/api/auth/users/**").authenticated()
                         // Protected endpoint: current user profile (requires authentication)
                         .requestMatchers("/api/users/profile").authenticated()
                         // Protected endpoint: search users (requires authentication - only logged-in users can search)
@@ -49,6 +51,7 @@ public class SecurityConfig {
                         .requestMatchers(org.springframework.http.HttpMethod.POST, "/internal/friend-profiles").permitAll()
                         .anyRequest().authenticated()
                 )
+                .exceptionHandling(errors -> errors.authenticationEntryPoint(new HttpStatusEntryPoint(HttpStatus.UNAUTHORIZED)))
                 .sessionManagement(sess -> sess.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
                 .authenticationProvider(authenticationProvider)
                 .addFilterBefore(jwtFilter, UsernamePasswordAuthenticationFilter.class);
