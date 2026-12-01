@@ -18,11 +18,6 @@ services:
   friend-service:
     depends_on: !override
       auth-service: {condition: service_healthy}
-  frontend:
-    networks:
-      app-network: {}
-      release-edge:
-        aliases: [candidate-frontend]
 networks:
   app-network:
     external: true
@@ -30,6 +25,4 @@ networks:
   chat-internal:
     external: true
     name: chatify_live_data
-  release-edge:
-    external: true
-    name: chatify_live_edge
+    internal: !reset null

@@ -15,7 +15,7 @@ jobs:
       - name: Start disposable dependencies
         run: |
           python3 deploy/init-env.py "$RUNNER_TEMP/verify.env"
-          docker compose -p ci --env-file "$RUNNER_TEMP/verify.env" -f docker-compose.yml -f tests/compose.verify.yml up -d --build --wait postgres-db chat-mongo minio
+          docker compose -p ci --env-file "$RUNNER_TEMP/verify.env" -f docker-compose.yml -f tests/compose.verify.yml up -d --build --wait --wait-timeout 180 postgres-db chat-mongo minio
       - name: Verify modules
         run: python3 tests/maven-verify.py --project ci --env-file "$RUNNER_TEMP/verify.env" auth-service chat-service media-service friend-service api-gateway notification-service
       - uses: actions/upload-artifact@v4
@@ -25,6 +25,12 @@ jobs:
           path: |
             */target/site/jacoco/
             */target/surefire-reports/TEST-*.xml
+      - name: Remove verification dependencies
+        if: always()
+        run: |
+          if [[ -f "$RUNNER_TEMP/verify.env" ]]; then
+            docker compose -p ci --env-file "$RUNNER_TEMP/verify.env" -f docker-compose.yml -f tests/compose.verify.yml down --volumes
+          fi
   frontend:
     runs-on: ubuntu-latest
     defaults:
@@ -46,4 +52,49 @@ jobs:
         with:
           name: angular-verification
           path: chat-client/angular-test.log
-
+  smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    env:
+      CHATIFY_URL: http://127.0.0.1:3000
+      MAILPIT_URL: http://127.0.0.1:18025
+      MINIO_TEST_URL: http://127.0.0.1:19000
+      VERIFY_FRIEND_SQL: 'true'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: |
+            chat-client/package-lock.json
+            tests/package-lock.json
+      - name: Check deployment scripts and Compose configuration
+        run: |
+          for script in deploy/*.sh; do bash -n "$script"; done
+          python3 tests/secret-audit.py
+          python3 deploy/init-env.py "$RUNNER_TEMP/smoke.env" --url "$CHATIFY_URL"
+          docker compose --env-file "$RUNNER_TEMP/smoke.env" -f docker-compose.yml -f deploy/compose.azure.yml config --quiet
+          docker compose --env-file "$RUNNER_TEMP/smoke.env" -f docker-compose.yml -f deploy/compose.legacy-data.yml config --quiet
+      - name: Install smoke test dependencies
+        run: |
+          npm ci --prefix chat-client
+          npm ci --prefix tests
+          node tests/node_modules/playwright/cli.js install --with-deps chromium
+      - name: Start isolated smoke stack
+        run: docker compose -p smoke --env-file "$RUNNER_TEMP/smoke.env" -f docker-compose.yml -f tests/compose.chat-data.yml up -d --build --wait --wait-timeout 360
+      - name: Verify chat and friend flows
+        run: |
+          export FRIEND_SQL_LOG_CONTAINER
+          FRIEND_SQL_LOG_CONTAINER=$(docker compose -p smoke --env-file "$RUNNER_TEMP/smoke.env" -f docker-compose.yml -f tests/compose.chat-data.yml ps -q friend-service)
+          node tests/friends-query-count.cjs
+          node tests/chat-data-smoke.cjs
+          node tests/demo-browser.cjs
+          node tests/friends-browser.cjs
+      - name: Remove smoke stack
+        if: always()
+        run: |
+          if [[ -f "$RUNNER_TEMP/smoke.env" ]]; then
+            docker compose -p smoke --env-file "$RUNNER_TEMP/smoke.env" -f docker-compose.yml -f tests/compose.chat-data.yml ps -a
+            docker compose -p smoke --env-file "$RUNNER_TEMP/smoke.env" -f docker-compose.yml -f tests/compose.chat-data.yml down --volumes
+          fi

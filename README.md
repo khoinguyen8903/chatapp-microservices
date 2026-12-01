@@ -2,7 +2,7 @@
 
 **Chatify** is a web chat system built as independent services: authentication, chat rooms and messages (REST + WebSocket/STOMP), file uploads via object storage, friends/social graph, and push notifications. The **Angular** SPA talks to backends through **Spring Cloud Gateway**. Each service uses an appropriate data store (PostgreSQL, MongoDB, Redis) and the full stack is orchestrated with **Docker Compose**.
 
-**Live demo (example deployment):** [chatify.asia](https://chatify.asia) — UI is localized (e.g. Vietnamese) depending on deployment.
+**Live demo:** [Chatify on Azure](https://chatify-demo.eastasia.cloudapp.azure.com) · [Swagger UI](https://chatify-demo.eastasia.cloudapp.azure.com/swagger-ui.html)
 
 ---
 
@@ -10,9 +10,7 @@
 
 ### System architecture
 
-Official project diagram: Cloudflare Tunnel, Angular + Nginx (port 3000), Spring Cloud Gateway (8080), **Auth** (8081 → PostgreSQL `authdb`), **Chat** (8082 → MongoDB `chatdb`, `/ws`, ties to Auth + Notification), **Media** (8083 → PostgreSQL `mediadb` + MinIO), **Notification** (8084 → Redis + Firebase FCM). The codebase also adds **friend-service** (8085) and real route prefixes via the gateway (e.g. `/api/auth/**`, `/api/v1/media/**` — see [API gateway routes](#api-gateway-routes) below).
-
-The file below must be the **exported architecture diagram** (layers: User → Tunnel → Frontend/Gateway → services → DB/MinIO/Redis/FCM). It is not a UI screenshot and not a photo of the GitHub README preview.
+The original diagram shows the application layers. The Azure deployment terminates TLS at Caddy.
 
 ![System architecture diagram](docs/images/architecture.png)
 
@@ -48,7 +46,7 @@ The file below must be the **exported architecture diagram** (layers: User → T
 
 ## Architecture (text overview)
 
-Users reach the app from a browser (or mobile WebView). For public deployments, **Cloudflare Tunnel** can be the secure entry point, splitting **static assets** (UI) from **API and WebSocket** traffic.
+Azure routes HTTPS through Caddy to Nginx. Nginx serves Angular and proxies API and WebSocket traffic to Spring Cloud Gateway.
 
 - **Frontend:** **Angular** is built and served by **Nginx** (Docker Compose typically exposes it on host port **3000**).
 - **API gateway:** **Spring Cloud Gateway** on **8080** routes REST and STOMP traffic. It authenticates REST requests. Chat Service verifies the Bearer token in the STOMP CONNECT frame.
@@ -58,33 +56,30 @@ Users reach the app from a browser (or mobile WebView). For public deployments, 
 1. **auth-service (8081)** — accounts and users; **PostgreSQL** (`authdb`).
 2. **chat-service (8082)** — rooms, messages, WebSocket `/ws`; **MongoDB** (`chatdb`); may call notification and other services internally.
 3. **media-service (8083)** — uploads and metadata; **PostgreSQL** (`mediadb`) + **MinIO**.
-4. **notification-service (host 8084, container 8080)** — FCM and messaging; **Redis** + **Firebase Cloud Messaging**.
+4. **notification-service (8080)** — FCM and messaging; **Redis** + **Firebase Cloud Messaging**.
 5. **friend-service (8085)** — friends, blocks, requests; **PostgreSQL** (`frienddb`).
 
-End-to-end: client → (optional tunnel) → **Angular/Nginx** for UI; client → **Gateway** for `/api/**`, `/rooms/**`, `/messages/**`, `/ws/**`, etc. → services → PostgreSQL / MongoDB / MinIO / Redis / Firebase as appropriate.
+### Data model
 
----
+The applications resolve references across data stores using shared user identifiers.
 
-## Components & ports (Docker Compose on the host)
+```mermaid
+erDiagram
+    USERS ||..o{ FRIEND_REQUESTS : sends
+    USERS ||..o{ FRIEND_REQUESTS : receives
+    USERS ||..o{ FRIENDSHIPS : owns
+    USERS ||..o{ BLOCKED_USERS : blocks
+    USERS ||..o{ MEDIA_FILES : uploads
+    USERS }o..o{ CHAT_ROOMS : joins
+    CHAT_ROOMS ||..o{ CHAT_MESSAGES : contains
+    USERS ||..o{ CHAT_MESSAGES : writes
+```
 
-| Component | Container | Host port | Notes |
-|-----------|-----------|-----------|--------|
-| API Gateway | `api-gateway` | **8080** | Single entry for API + WS (`/ws`) |
-| Auth | `auth-service` | 8081 | PostgreSQL `authdb` |
-| Chat | `chat-service` | — | Gateway forwards to port 8082 on the internal Docker network |
-| Media | `media-service` | 8083 | PostgreSQL `mediadb` + MinIO |
-| Notification | `notification-service` | **8084** → 8080 in container | Redis |
-| Friend | `friend-service` | 8085 | PostgreSQL `frienddb` |
-| Frontend (nginx) | `chat-frontend` | **3000** → 80 | Built from `chat-client` |
-| PostgreSQL (auth) | `postgres-db` | 5432 | `authdb` |
-| PostgreSQL (media) | `media-db` | 5434 | `mediadb` |
-| PostgreSQL (friend) | `friend-db` | 5435 | `frienddb` |
-| MongoDB | `chat-mongo` | 27017 | |
-| Redis | `chat-redis` | 6379 | |
-| MinIO API / Console | `minio` | 9000 / 9001 | e.g. bucket `chatapp-files` |
-| Cloudflare Tunnel | `cloudflare-tunnel` | — | Optional; requires valid token |
+Flyway versions the PostgreSQL schemas for [Auth](auth-service/src/main/resources/db/migration), [Friend](friend-service/src/main/resources/db/migration), and [Media](media-service/src/main/resources/db/migration). Chat rooms and messages live in MongoDB, and file bytes live in MinIO.
 
-Images, env vars, and volumes: [docker-compose.yml](docker-compose.yml).
+## Compose networking
+
+The default stack publishes Nginx at `127.0.0.1:3000`. The gateway, services and data stores use Compose networks. The [Azure overlay](deploy/compose.azure.yml) publishes Caddy on port 443.
 
 ---
 
@@ -92,28 +87,25 @@ Images, env vars, and volumes: [docker-compose.yml](docker-compose.yml).
 
 - **JDK 17**, **Maven 3.x**
 - **Node.js** + **npm** (match `packageManager` in [chat-client/package.json](chat-client/package.json) if possible)
-- **Docker** and **Docker Compose** (`docker compose` or legacy `docker-compose`)
+- **Docker** with Docker Compose v2, and **Python 3** for environment setup
 
 ---
 
 ## Quick start (Docker)
 
-Set `JWT_SECRET`, `MINIO_ACCESS_KEY` and `MINIO_SECRET_KEY` in the process environment or the Git-ignored `.env`. Auth, Gateway, Chat and Friend share the JWT signing key. Supply the storage credentials for your existing MinIO installation when upgrading. For a fresh local checkout, this command generates all three values.
+For a fresh checkout, generate the Git-ignored `.env` with independent database and storage credentials. Keep your existing credentials and volumes when upgrading.
 
 ```bash
-node -e "const key=()=>require('node:crypto').randomBytes(32).toString('hex'); require('node:fs').writeFileSync('.env', 'JWT_SECRET='+key()+'\nMINIO_ACCESS_KEY=chatify-local\nMINIO_SECRET_KEY='+key()+'\n',{flag:'wx'})"
+python3 deploy/init-env.py .env
+docker compose up -d --build --wait
 ```
 
-```bash
-docker compose up --build
-```
+- Frontend at http://localhost:3000
+- Swagger UI at http://localhost:3000/swagger-ui.html
+- Health at http://localhost:3000/actuator/health
+- SockJS/STOMP at `http://localhost:3000/ws`
 
-When containers are up:
-
-- **Frontend:** http://localhost:3000  
-- **API + WebSocket (via gateway):** http://localhost:8080 — STOMP endpoint: `ws://localhost:8080/ws` (or `wss://` behind TLS)
-
-**Note:** The `tunnel` service is for exposing the stack to the Internet. For local-only work you can comment it out or omit real secrets (see **Security**).
+To inspect verification mail locally, run `docker compose -f docker-compose.yml -f tests/compose.chat-data.yml up -d --wait`, then open http://127.0.0.1:18025.
 
 ---
 
@@ -214,9 +206,8 @@ Do not commit real secrets. Typical **variable names** (use your own values):
 | Media | `MINIO_URL`, `MINIO_PUBLIC_URL`, `MINIO_ACCESS_KEY`, `MINIO_SECRET_KEY`, `MINIO_BUCKET` + datasource |
 | Friend | `AUTH_SERVICE_URL`, `NOTIFICATION_SERVICE_URL` + datasource |
 | Notification | `SPRING_DATA_REDIS_HOST`, `SPRING_DATA_REDIS_PORT`, `APP_FIREBASE_CONFIG` |
-| Tunnel | `TUNNEL_TOKEN` (Cloudflare) |
 
-Compose defaults use separate databases: `authdb`, `mediadb`, `frienddb`. Change credentials before making the repo public.
+Compose uses `AUTH_DB_PASSWORD`, `MEDIA_DB_PASSWORD` and `FRIEND_DB_PASSWORD` for its PostgreSQL containers. See [.env.example](.env.example) for the Compose settings.
 
 **Firebase:** `notification-service` needs a service account JSON (e.g. `firebase-service-account.json`). **Do not commit** it; use secrets or CI variables.
 
@@ -252,7 +243,7 @@ Output follows `angular.json`. The Docker image serves static files with nginx: 
 ## Security & GitHub hygiene
 
 - **Never commit:** email passwords, production JWT secrets, Cloudflare tunnel tokens, real MinIO/DB credentials, or `firebase-service-account.json`.
-- [docker-compose.yml](docker-compose.yml) may contain sensitive values — **rotate** anything that was ever exposed, prefer `.env` + `env_file` or CI secrets, and use placeholders in committed files.
+- Supply deployment credentials through the Git-ignored `.env` or your secret store. Rotate any credentials previously exposed.
 - Keep `JWT_SECRET` consistent across services that sign or validate tokens (gateway, auth, friend, etc.).
 - This README does not embed Firebase API keys or VAPID keys; keep those in environment-specific config only.
 

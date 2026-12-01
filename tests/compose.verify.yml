@@ -1,10 +1,12 @@
 services:
   postgres-db:
     networks: [app-network, chat-internal]
-    ports: ["127.0.0.1:45432:5432"]
+    ports: ["127.0.0.1:${VERIFY_POSTGRES_PORT:-45432}:5432"]
   chat-mongo:
     networks: [app-network, chat-internal]
-    ports: ["127.0.0.1:47017:27017"]
+    ports: ["127.0.0.1:${VERIFY_MONGO_PORT:-47017}:27017"]
+    healthcheck:
+      timeout: 30s
   minio:
     networks: [app-network, chat-internal]
-    ports: ["127.0.0.1:49001:9000"]
+    ports: ["127.0.0.1:${VERIFY_MINIO_PORT:-49001}:9000"]

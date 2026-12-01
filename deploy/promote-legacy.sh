@@ -3,11 +3,19 @@
 set -euo pipefail
 : "${RELEASE_TAG:?}" "${BACKUP_DIR:?}"
 [[ "$RELEASE_TAG" =~ ^[a-f0-9]{40}$ ]]
-overlay=$(dirname "$(realpath "$0")")/compose.legacy-data.yml
+export RELEASE_TAG
+BACKUP_DIR=$(realpath "$BACKUP_DIR")
 root=/opt/chatify
 legacy=$root/deploy
 cd "$root/releases/$RELEASE_TAG"
+exec 9>"$legacy/.promote-legacy.lock"
+flock -n 9
+if [[ -s "$legacy/active-revision" ]] || grep -Fq 'reverse_proxy candidate-frontend:80' "$legacy/Caddyfile"; then
+    echo 'Legacy promotion requires the baseline frontend to be active' >&2
+    exit 1
+fi
 (cd "$BACKUP_DIR" && sha256sum -c SHA256SUMS)
+grep -Fxq "    reverse_proxy frontend:80" deploy/Caddyfile
 apps=(auth-service media-service friend-service chat-service notification-service api-gateway frontend)
 for app in "${apps[@]}"; do
     [[ "$(docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' "chatify-release/$app:$RELEASE_TAG")" == "$RELEASE_TAG" ]]
@@ -22,7 +30,9 @@ for net in apps edge data; do
     fi
 done
 attach() {
-    if ! docker network inspect "$1" --format '{{range .Containers}}{{println .Name}}{{end}}' | grep -Fxq "$2"; then
+    local networks
+    networks=$(docker inspect --format '{{range $name, $_ := .NetworkSettings.Networks}}{{println $name}}{{end}}' "$2")
+    if ! grep -Fxq "$1" <<< "$networks"; then
         docker network connect --alias "$3" "$1" "$2"
     fi
 }
@@ -32,26 +42,48 @@ for spec in 'postgres-db postgres-db' 'friend-db friend-db' 'media-db media-db' 
     attach chatify_live_data "$container" "$alias"
 done
 export FRONTEND_PORT=43100 ADOPT_VERIFIED_SCHEMA=true
-dc=(docker compose -p chatify-live --env-file "$legacy/.env" -f docker-compose.yml -f "$overlay")
+dc=(docker compose -p chatify-live --env-file "$legacy/.env" -f docker-compose.yml -f deploy/compose.legacy-data.yml)
 # Existing datastore containers belong to the original Compose project.
-for app in "${apps[@]}"; do "${dc[@]}" up -d --no-deps --no-build "$app"; done
+"${dc[@]}" up -d --no-deps --no-build --pull never --wait --wait-timeout 300 "${apps[@]}"
 ready=false
-for i in $(seq 1 100); do
+for ((attempt = 0; attempt < 100; attempt++)); do
     if curl -fsS --max-time 5 http://127.0.0.1:43100/actuator/health 2>/dev/null | grep -q '"UP"'; then ready=true; break; fi
     sleep 2
 done
-[[ "$ready" == true ]]
-# The dedicated edge network contains only Caddy and this frontend. The baseline
-# frontend is addressed by its unique container name across proxy reloads.
+[[ "$ready" == true ]] || { echo 'Candidate health check timed out' >&2; exit 1; }
+# Attach the candidate under a distinct alias so Caddy's existing upstream
+# continues to resolve to the baseline until the configuration reload.
+frontend=$("${dc[@]}" ps -q frontend)
+[[ -n "$frontend" ]]
+attach chatify_live_edge "$frontend" candidate-frontend
 attach chatify_live_edge chatify-https-1 ingress
 docker exec chatify-https-1 wget -q -O /dev/null http://candidate-frontend/actuator/health
-rollback() {
-    sed 's/reverse_proxy frontend:80/reverse_proxy chat-frontend:80/' "$BACKUP_DIR/deploy/Caddyfile" > "$legacy/Caddyfile"
-    docker exec chatify-https-1 caddy reload --config /etc/caddy/Caddyfile
+config=$(mktemp -d "$legacy/.promotion.XXXXXX")
+restore=false
+finish() {
+    local status=$?
+    if [[ "$restore" == true && -e "$config/active-revision" ]]; then
+        if ! cat "$config/original" > "$legacy/Caddyfile" ||
+            ! docker exec chatify-https-1 caddy reload --config /etc/caddy/Caddyfile; then
+            echo "Could not restore Caddy. The previous configuration is in $config/original" >&2
+            return 1
+        fi
+    fi
+    rm -f "$config/original" "$config/candidate" "$config/active-revision"
+    rmdir "$config"
+    return "$status"
 }
-trap rollback ERR
-sed 's/reverse_proxy frontend:80/reverse_proxy candidate-frontend:80/' deploy/Caddyfile > "$legacy/Caddyfile"
+trap finish EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+cp "$legacy/Caddyfile" "$config/original"
+sed 's/reverse_proxy frontend:80/reverse_proxy candidate-frontend:80/' deploy/Caddyfile > "$config/candidate"
+docker exec -i chatify-https-1 caddy validate --config /dev/stdin --adapter caddyfile < "$config/candidate"
+printf '%s\n' "$RELEASE_TAG" > "$config/active-revision"
+restore=true
+cat "$config/candidate" > "$legacy/Caddyfile"
 docker exec chatify-https-1 caddy reload --config /etc/caddy/Caddyfile
-curl --retry 4 --fail -sS https://chatify-demo.eastasia.cloudapp.azure.com/actuator/health | grep -q '"UP"'
-echo "$RELEASE_TAG" > "$legacy/active-revision"
+health=$(curl --retry 4 --max-time 10 --fail -sS https://chatify-demo.eastasia.cloudapp.azure.com/actuator/health)
+grep -q '"UP"' <<< "$health"
+mv "$config/active-revision" "$legacy/active-revision"
 echo "Serving $RELEASE_TAG"

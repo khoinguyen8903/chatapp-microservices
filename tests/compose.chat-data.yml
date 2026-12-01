@@ -1,4 +1,25 @@
+x-java-health: &java-health
+  start_period: 150s
+  timeout: 10s
+
 services:
+  chat-mongo:
+    healthcheck:
+      timeout: 30s
+  auth-service:
+    healthcheck: *java-health
+  chat-service:
+    healthcheck: *java-health
+  friend-service:
+    healthcheck: *java-health
+    environment:
+      SPRING_JPA_SHOW_SQL: "${VERIFY_FRIEND_SQL:-false}"
+  media-service:
+    healthcheck: *java-health
+  notification-service:
+    healthcheck: *java-health
+  api-gateway:
+    healthcheck: *java-health
   mailpit:
     ports: ["127.0.0.1:${MAILPIT_PORT:-18025}:8025"]
   minio:

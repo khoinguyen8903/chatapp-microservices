@@ -1,6 +1,6 @@
 ﻿const path = require('node:path')
 const { createRequire } = require('node:module')
-const repoRequire = createRequire(path.resolve('chat-client/package.json'))
+const repoRequire = createRequire(path.resolve(__dirname, '../chat-client/package.json'))
 const SockJS = repoRequire('sockjs-client')
 const { Client } = repoRequire('@stomp/stompjs')
 const assert = require('node:assert/strict')

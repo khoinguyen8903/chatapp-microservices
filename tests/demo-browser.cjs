@@ -37,7 +37,7 @@ async function problems(a) {
 }
 
 async function run() {
-  assert.ok(base && mailbox);
+  assert.ok(base && mailbox, 'Set CHATIFY_URL and MAILPIT_URL');
   const [a,b,c] = await Promise.all(['a','b','c'].map(k => createAccount(base, mailbox, k)));
   const name = 'Demo ' + a.username;
   const room = await fetch(base + '/rooms/group', { method:'POST',
@@ -72,29 +72,31 @@ async function run() {
     const downloaded = pages[1].waitForEvent('download');
     await right.locator('.attachment-file').click();
     assert.deepEqual(await fs.readFile(await (await downloaded).path()), bytes);
-    console.log('PASS two Edge contexts, realtime, reload, seven exact downloaded bytes');
+    console.log('PASS two browser contexts, realtime, reload, seven exact downloaded bytes');
 
     await problems(a);
-    const swagger = await browser.newPage();
-    await swagger.goto(base + '/swagger-ui.html');
-    await swaggerGet(swagger, '/api/auth/check/{username}', '/api/auth/check/'+a.username, a.username, 200);
-    async function authorize(token) {
+    async function openSwagger(definition) {
+      const page = await browser.newPage();
+      page.setDefaultTimeout(60000);
+      await page.goto(base + '/swagger-ui.html');
+      await page.locator('.topbar select').selectOption({ label: definition });
+      return page;
+    }
+    async function authorize(swagger, token) {
       await swagger.locator('.auth-wrapper button').click();
       await swagger.locator('.auth-container input').fill(token);
       await swagger.locator('.auth-container button.authorize').click();
       await swagger.locator('.auth-btn-wrapper .btn-done').click();
     }
-    await authorize(a.token);
-    const me = await swaggerGet(swagger, '/api/auth/me', '/api/auth/me', null, 200);
+    const authSwagger = await openSwagger('auth');
+    await swaggerGet(authSwagger, '/api/auth/check/{username}', '/api/auth/check/'+a.username, a.username, 200);
+    await authorize(authSwagger, a.token);
+    const me = await swaggerGet(authSwagger, '/api/auth/me', '/api/auth/me', null, 200);
     assert.equal((await me.json()).userId, a.userId);
-    await swagger.goto('about:blank');
-    await swagger.goto(base + '/swagger-ui.html');
-    // Reload the selected definition to start a distinct outsider session.
-    await swagger.locator('.topbar select').selectOption({label:'chat'});
-    // Swagger resets authorization when switching definitions in this new page.
-    await swagger.locator('[data-path="/rooms/{userId}"]').waitFor();
-    await authorize(c.token);
-    const denied = await swaggerGet(swagger, '/rooms/{userId}', '/rooms/'+a.userId, a.userId, 403);
+    const chatSwagger = await openSwagger('chat');
+    await chatSwagger.locator('[data-path="/rooms/{userId}"]').waitFor();
+    await authorize(chatSwagger, c.token);
+    const denied = await swaggerGet(chatSwagger, '/rooms/{userId}', '/rooms/'+a.userId, a.userId, 403);
     assert.match(denied.headers()['content-type'], /application\/problem\+json/);
     assert.equal((await denied.json()).status, 403);
     if (process.env.DEMO_ACCOUNTS_FILE) {
