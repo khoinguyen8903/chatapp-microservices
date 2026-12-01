@@ -44,7 +44,7 @@ export class ChatSidebarComponent {
             return; 
         }
         
-        this.facade.createTempSession(res.userId, res.username);
+        this.facade.openPrivateSession(res.userId, res.username);
         this.userToChat = '';
       },
       error: () => alert('Không tìm thấy người dùng này!')

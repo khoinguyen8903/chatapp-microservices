@@ -120,7 +120,7 @@ export class ChatService {
           }
 
           // [NEW] Group management events
-          if (payload.type === 'MEMBER_LEFT' || payload.type === 'MEMBERS_ADDED' || payload.type === 'MEMBER_REMOVED' || payload.type === 'ROOM_ADDED' || payload.eventType === 'ROOM_UPDATED') {
+          if (payload.type === 'MEMBER_LEFT' || payload.type === 'MEMBERS_ADDED' || payload.type === 'MEMBER_REMOVED' || payload.type === 'ROOM_ADDED' || payload.eventType === 'ROOM_UPDATED' || payload.eventType === 'ROOM_DELETED') {
               _this.groupEventSubject.next(payload);
               return;
           }

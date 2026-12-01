@@ -27,14 +27,9 @@
 
 // ===== DESKTOP LAYOUT (>= 1024px) =====
 .desktop-layout {
-  display: none; // Hidden by default (Mobile First)
+  display: flex;
   height: 100%;
   width: 100%;
-  
-  @media (min-width: 1024px) {
-    display: flex; // Show on desktop
-    gap: 0;
-  }
 
   .chat-sidebar {
     width: 360px;
@@ -66,74 +61,12 @@
 
 // ===== MOBILE/TABLET LAYOUT (< 1024px) =====
 .mobile-layout {
-  display: block; // Visible by default (Mobile First)
-  position: relative;
-  width: 100%;
   height: 100%;
-  overflow: hidden;
 
-
-  @media (min-width: 1024px) {
-    display: none; // Hide on desktop
-  }
-
-  .chat-sidebar-mobile,
-  .chat-window-mobile {
-    position: absolute;
-    top: 0;
-    left: 0;
+  .chat-sidebar, .chat-window {
     width: 100%;
     height: 100%;
-    background: #ffffff;
-    transition: transform 0.35s cubic-bezier(0.4, 0, 0.2, 1),
-                opacity 0.35s cubic-bezier(0.4, 0, 0.2, 1);
-    will-change: transform, opacity;
-
-    // ✅ Mobile: Standard height, dynamic handling in child components
-    @media (max-width: 767px) {
-      height: 100%;
-      min-height: 100%;
-      overflow: hidden;
-      touch-action: manipulation;
-    }
-  }
-
-  // Sidebar animations (slide from left)
-  .chat-sidebar-mobile {
-    z-index: 10;
-    transform: translateX(0);
-    opacity: 1;
-    
-    &.is-visible {
-      transform: translateX(0);
-      opacity: 1;
-      pointer-events: all;
-    }
-
-    &.is-hidden {
-      transform: translateX(-100%);
-      opacity: 0;
-      pointer-events: none;
-    }
-  }
-
-  // Chat window animations (slide from right)
-  .chat-window-mobile {
-    z-index: 20;
-    transform: translateX(100%);
-    opacity: 0;
-    
-    &.is-visible {
-      transform: translateX(0);
-      opacity: 1;
-      pointer-events: all;
-    }
-
-    &.is-hidden {
-      transform: translateX(100%);
-      opacity: 0;
-      pointer-events: none;
-    }
+    overflow: hidden;
   }
 }
 
@@ -234,15 +167,4 @@ textarea:focus-visible {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-
-// ===== RESPONSIVE BREAKPOINTS =====
-// Mobile: < 768px (default)
-// Tablet: 768px - 1023px
-// Desktop: >= 1024px
-
-@media (min-width: 768px) and (max-width: 1023px) {
-  .desktop-layout .chat-sidebar {
-    width: 320px; // Slightly narrower on tablets
-  }
 }

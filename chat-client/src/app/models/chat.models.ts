@@ -92,6 +92,7 @@ export interface ChatSession {
   type: 'PRIVATE' | 'GROUP'; // Cờ để phân biệt loại chat
   
   // Dành riêng cho User
+  isTemporary?: boolean;
   status?: 'ONLINE' | 'OFFLINE';
   lastSeen?: Date;
   

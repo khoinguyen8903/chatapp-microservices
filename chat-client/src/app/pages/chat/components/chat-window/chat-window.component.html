@@ -487,7 +487,7 @@
         <!-- Message Textarea -->
         <textarea
           [(ngModel)]="newMessage"
-          (keyup.enter)="sendMessage()"
+          (keydown.enter)="onComposerEnter($event)"
           (input)="onInputTyping()"
           placeholder="Type a message..."
           rows="1"
@@ -667,14 +667,14 @@
           <button 
             class="profile-action-btn" 
             [class.muted]="isMuted"
-            (click)="toggleMute()"
+            [disabled]="session.isTemporary" (click)="toggleMute()"
             title="Mute">
             <i class="fas" [class.fa-bell]="!isMuted" [class.fa-bell-slash]="isMuted"></i>
             <span>{{ isMuted ? 'Bật' : 'Tắt' }}</span>
           </button>
           <button 
             class="profile-action-btn" 
-            (click)="openSearchInChat()"
+            [disabled]="session.isTemporary" (click)="openSearchInChat()"
             title="Search">
             <i class="fas fa-search"></i>
             <span>Tìm kiếm</span>
@@ -717,14 +717,14 @@
           <button 
             class="profile-action-btn" 
             [class.muted]="isMuted"
-            (click)="toggleMute()"
+            [disabled]="session.isTemporary" (click)="toggleMute()"
             title="Mute">
             <i class="fas" [class.fa-bell]="!isMuted" [class.fa-bell-slash]="isMuted"></i>
             <span>{{ isMuted ? 'Bật' : 'Tắt' }}</span>
           </button>
           <button 
             class="profile-action-btn" 
-            (click)="openSearchInChat()"
+            [disabled]="session.isTemporary" (click)="openSearchInChat()"
             title="Search">
             <i class="fas fa-search"></i>
             <span>Tìm kiếm</span>
@@ -775,11 +775,12 @@
                     <div class="member-actions">
                       <button 
                         class="member-action-btn"
-                        (click)="$event.stopPropagation()"
+                        [attr.aria-expanded]="activeMemberMenu === member.id"
+                        (click)="toggleMemberMenu($event, member.id)"
                         [attr.aria-label]="'Actions for ' + getMemberDisplayName(member)">
                         <i class="fas fa-ellipsis-v"></i>
                       </button>
-                      <div class="member-action-menu">
+                      <div class="member-action-menu" *ngIf="activeMemberMenu === member.id">
                         @if (canManageUser(member.id)) {
                           <button 
                             class="action-menu-item kick"
@@ -902,7 +903,7 @@
       <div class="sidebar-section">
         <button 
           class="section-header" 
-          (click)="toggleMediaSection()"
+          [disabled]="session.isTemporary" (click)="toggleMediaSection()"
           [attr.aria-expanded]="isMediaSectionOpen">
           <span>File phương tiện & File</span>
           <i class="fas" [class.fa-chevron-down]="!isMediaSectionOpen" [class.fa-chevron-up]="isMediaSectionOpen"></i>

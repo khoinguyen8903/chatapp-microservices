@@ -73,6 +73,9 @@ export class ChatFacade {
   // Quản lý tất cả subscription để cleanup gọn gàng
   private subscriptions = new Subscription();
   // Subscription riêng cho status để switch qua lại giữa các user
+  private presence = new Map<string, 'ONLINE' | 'OFFLINE'>();
+  private presenceRequest?: Subscription;
+  private roomsRequest?: Subscription;
   private userSubscription: Subscription | null = null;
 
   constructor() {
@@ -302,6 +305,13 @@ export class ChatFacade {
       return;
     }
 
+    if (this.currentUser()?.id !== current.id) {
+      this.presence.clear();
+      this.sessions.set([]);
+      this.rawRooms.set([]);
+      this.selectSession(null);
+    }
+
     // Keep facade currentUser in sync with AuthService (profile updates, avatar changes, etc.)
     if (this.userSubscription) this.userSubscription.unsubscribe();
     this.userSubscription = this.authService.currentUser$.subscribe((u) => this.currentUser.set(u));
@@ -491,31 +501,14 @@ export class ChatFacade {
     this.subscriptions.add(typingSub);
 
     // 3. Nhận trạng thái Online/Offline (Chỉ áp dụng cho Chat 1-1)
-    const statusSub = this.chatService.onStatusUpdate().pipe(
-      distinctUntilChanged((prev, curr) => 
-        prev.userId === curr.userId && 
-        prev.status === curr.status
-      )
-    ).subscribe((update: any) => {
-        const currentSession = this.selectedSession();
-        // Chỉ update nếu đang chat 1-1 và đúng người
-        if (currentSession && currentSession.type === 'PRIVATE' && update.userId === currentSession.id) {
-            this.partnerStatus.set(update.status);
-            if (update.status === 'OFFLINE') {
-                const time = update.lastSeen ? new Date(update.lastSeen) : new Date();
-                this.lastSeen.set(time);
-            }
-        }
+    const statusSub = this.chatService.onStatusUpdate().subscribe(update => {
+      if (this.selectedSession()?.id === update.userId) this.presenceRequest?.unsubscribe();
+      this.applyPresence(update.userId, update.status, update.lastSeen);
     });
     this.subscriptions.add(statusSub);
 
     // 4. [MỚI] Nhận cập nhật trạng thái tin nhắn (Sent -> Seen)
-    const messageStatusSub = this.chatService.onMessageStatusChange().pipe(
-      distinctUntilChanged((prev, curr) => 
-        prev.contactId === curr.contactId && 
-        prev.status === curr.status
-      )
-    ).subscribe((payload: any) => {
+    const messageStatusSub = this.chatService.onMessageStatusChange().subscribe((payload: any) => {
         // Payload: { contactId: "...", status: "SEEN" }
         const currentSession = this.selectedSession();
         
@@ -659,6 +652,8 @@ export class ChatFacade {
             this.selectSession(null);
           }
         }
+      } else if (event.eventType === 'ROOM_DELETED') {
+        this.removeDeletedRoom(event.roomId);
       } else if (event.eventType === 'ROOM_UPDATED' && event.room) {
         // Cập nhật thông tin nhóm
         const updatedRoom = event.room;
@@ -671,69 +666,23 @@ export class ChatFacade {
   // --- API CALLS & LOGIC ---
 
   loadRooms(restoreSelection = false) {
-    this.chatService.getChatRooms(this.currentUser().id).subscribe({
-      next: (rooms) => {
-        this.rawRooms.set(rooms); // Lưu lại bản gốc
-        this.mapRoomsToSessions(rooms);
+    this.roomsRequest?.unsubscribe();
+    this.roomsRequest = this.chatService.getChatRooms(this.currentUser().id).subscribe({
+      next: rooms => {
+        this.rawRooms.set(rooms);
+        const persisted = rooms.map(room => this.mapRoomToSession(room));
+        const drafts = this.sessions().filter(s => s.isTemporary && !persisted.some(room => room.id === s.id));
+        this.sessions.set([...drafts, ...persisted]);
+
         const selected = this.selectedSession();
-        if (restoreSelection && selected) {
-          const allowed = selected.type === 'PRIVATE' || rooms.some(room => room.chatId === selected.id);
-          this.selectSession(allowed ? selected : null);
+        if (!selected) return;
+        const session = this.sessions().find(s => s.id === selected.id);
+        if (restoreSelection || (selected.isTemporary && session && !session.isTemporary)) {
+          this.selectSession(session ?? null);
         }
       },
-      error: (err) => console.error('Error loading rooms', err)
+      error: err => console.error('Error loading rooms', err)
     });
-  }
-
-  // [MỚI] Hàm chuyển đổi từ ChatRoom (Backend) -> ChatSession (Frontend UI)
-  private mapRoomsToSessions(rooms: ChatRoom[]) {
-    const sessions: ChatSession[] = rooms.map(room => {
-        // TRƯỜNG HỢP 1: LÀ GROUP
-        if (room.isGroup) {
-            return {
-                id: room.chatId,
-                name: room.groupName || 'Nhóm không tên',
-                avatar: GROUP_AVATAR, 
-                type: 'GROUP',
-                memberCount: room.memberIds ? room.memberIds.length : 0,
-                // [FIX] Use actual values from backend
-                unreadCount: room.unreadCount || 0,
-                lastMessage: this.formatLastMessagePreview(room.lastMessage),
-                lastMessageTimestamp: room.lastMessageTimestamp ? new Date(room.lastMessageTimestamp) : undefined
-            } as ChatSession;
-        } 
-        
-        // TRƯỜNG HỢP 2: LÀ PRIVATE (Chat 1-1)
-        else {
-            const partnerId = this.getPartnerId(room);
-            let fullName = 'Loading...';
-            let avatar = DEFAULT_AVATAR;
-            
-            // Check cache xem có tên/avatar chưa
-            if (this.userCache.has(partnerId)) {
-                const cached = this.userCache.get(partnerId)!;
-                fullName = cached.username;
-                avatar = this.normalizeAvatarUrl(cached.avatarUrl);
-            } else {
-                // Nếu chưa có, gọi API lấy info (Lazy Load)
-                this.fetchUserInfo(partnerId);
-            }
-
-            return {
-                id: partnerId,
-                name: fullName,
-                avatar: avatar, 
-                type: 'PRIVATE',
-                status: 'OFFLINE',
-                // [FIX] Use actual values from backend
-                unreadCount: room.unreadCount || 0,
-                lastMessage: this.formatLastMessagePreview(room.lastMessage),
-                lastMessageTimestamp: room.lastMessageTimestamp ? new Date(room.lastMessageTimestamp) : undefined
-            } as ChatSession;
-        }
-    });
-
-    this.sessions.set(sessions);
   }
 
   // Helper để fetch info user 1-1 (username + avatar)
@@ -828,9 +777,17 @@ export class ChatFacade {
       )
     );
 
+    if (session.isTemporary) {
+      this.partnerStatus.set(session.status ?? 'OFFLINE');
+      this.lastSeen.set(null);
+      return;
+    }
+
     // Xử lý riêng cho từng loại
     if (session.type === 'PRIVATE') {
         // --- LOGIC CŨ: Load Online Status ---
+        this.partnerStatus.set(session.status ?? 'OFFLINE');
+        this.lastSeen.set(null);
         this.loadUserStatus(session.id);
     } else {
         // --- LOGIC MỚI: Group không cần check online ---
@@ -887,18 +844,23 @@ export class ChatFacade {
 
   // Tách logic load status ra cho gọn
   private loadUserStatus(userId: string) {
-    this.chatService.getUserStatus(userId).subscribe({
-        next: (statusData: any) => {
-            this.partnerStatus.set(statusData.status);
-            this.lastSeen.set(statusData.lastSeen ? new Date(statusData.lastSeen) : null);
-        },
-        error: () => {
-            this.partnerStatus.set('OFFLINE');
-            this.lastSeen.set(null);
-        }
+    this.presenceRequest?.unsubscribe();
+    this.presenceRequest = this.chatService.getUserStatus(userId).subscribe({
+      next: data => this.applyPresence(userId, data.status, data.lastSeen),
+      error: () => {}
     });
+  }
 
-
+  private applyPresence(userId: string, value: string, seen?: Date) {
+    const status = value === 'ONLINE' ? 'ONLINE' : 'OFFLINE';
+    this.presence.set(userId, status);
+    this.sessions.update(sessions => sessions.map(s =>
+      s.type === 'PRIVATE' && s.id === userId ? { ...s, status } : s
+    ));
+    if (this.selectedSession()?.id === userId) {
+      this.partnerStatus.set(status);
+      this.lastSeen.set(seen ? new Date(seen) : null);
+    }
   }
 
   // [UPDATE] Gửi tin nhắn
@@ -963,7 +925,7 @@ export class ChatFacade {
 
   sendTyping(isTyping: boolean) {
     const currentSession = this.selectedSession();
-    if (!currentSession) return;
+    if (!currentSession || currentSession.isTemporary) return;
     
     const msg: TypingMessage = { 
         senderId: this.currentUser().id, 
@@ -1047,6 +1009,12 @@ export class ChatFacade {
   /**
    * Xóa session khỏi list
    */
+  removeDeletedRoom(chatId: string) {
+    this.removeSession(chatId);
+    if (this.selectedSession()?.id === chatId) this.selectSession(null);
+    if (this.roomsRequest && !this.roomsRequest.closed) this.loadRooms();
+  }
+
   private removeSession(chatId: string) {
     this.sessions.update(sessions => sessions.filter(session => session.id !== chatId));
 
@@ -1087,7 +1055,7 @@ export class ChatFacade {
         name: fullName,
         avatar: avatar,
         type: 'PRIVATE',
-        status: 'OFFLINE',
+        status: this.presence.get(partnerId) ?? 'OFFLINE',
         unreadCount: room.unreadCount || 0,
         lastMessage: this.formatLastMessagePreview(room.lastMessage),
         lastMessageTimestamp: room.lastMessageTimestamp ? new Date(room.lastMessageTimestamp) : undefined
@@ -1096,32 +1064,26 @@ export class ChatFacade {
   }
 
   private checkAndReloadSessions(msg: ChatMessage) {
-      const currentSessionIds = this.sessions().map(s => s.id);
-      
-      if (currentSessionIds.includes(msg.recipientId)) return;
-      if (currentSessionIds.includes(msg.senderId)) return;
-      
-      this.loadRooms();
+    if (!this.rawRooms().some(room => room.chatId === msg.chatId)) this.loadRooms();
   }
-  
+
   findAndChatUser(username: string) {
     return this.authService.checkUserExists(username);
   }
 
-  createTempSession(partnerId: string, partnerName: string) {
-      const tempSession: ChatSession = {
-          id: partnerId,
-          name: partnerName,
-          type: 'PRIVATE',
-          status: 'OFFLINE',
-          avatar: DEFAULT_AVATAR,
-          unreadCount: 0,
-          lastMessage: undefined,
-          lastMessageTimestamp: undefined
-      };
-      
-      this.sessions.update(s => [tempSession, ...s]);
-      this.selectSession(tempSession);
+  openPrivateSession(partnerId: string, partnerName?: string) {
+    const existing = this.sessions().find(s => s.type === 'PRIVATE' && s.id === partnerId);
+    if (existing) {
+      this.selectSession(existing);
+      return;
+    }
+    const session: ChatSession = {
+      id: partnerId, name: partnerName || 'User', type: 'PRIVATE',
+      isTemporary: true, avatar: DEFAULT_AVATAR, unreadCount: 0
+    };
+    this.sessions.update(sessions => [session, ...sessions]);
+    this.selectSession(session);
+    if (!partnerName) this.fetchUserInfo(partnerId);
   }
 
   isGroup() {
@@ -1322,6 +1284,8 @@ export class ChatFacade {
       // [PUSH NOTIFICATION] Clear active room when leaving chat
       this.notificationService.setActiveRoom(null);
       
+      this.roomsRequest?.unsubscribe();
+      this.presenceRequest?.unsubscribe();
       // Hủy subscription riêng lẻ
       if (this.userSubscription) this.userSubscription.unsubscribe();
       

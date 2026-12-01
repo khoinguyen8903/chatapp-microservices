@@ -10,12 +10,11 @@ import { SafeUrlPipe } from '../../pipes/safe-url.pipe';
 import { FileNamePipe } from '../../pipes/file-name.pipe';
 import { FileHelper } from '../../utils/file.helper';
 import { MessageType, MessageStatus, ChatMessage, ChatSession, MessageReaction } from '../../../../models/chat.models';
-import { NotificationService } from '../../../../services/notification.service';
 import { ChatService } from '../../../../services/chat.service';
 import { HttpClient } from '@angular/common/http';
 import { environment } from '../../../../../environments/environment';
 import { AddMemberModalComponent } from '../add-member-modal/add-member-modal.component';
-import { Subscription } from 'rxjs';
+import { Subject, Subscription, takeUntil } from 'rxjs';
 
 @Component({
   selector: 'app-chat-window',
@@ -30,7 +29,8 @@ export class ChatWindowComponent implements OnInit, OnDestroy {
   public facade = inject(ChatFacade);
   private cdr = inject(ChangeDetectorRef);
   private ngZone = inject(NgZone);
-  private notificationService = inject(NotificationService);
+  private readonly roomChanged = new Subject<void>();
+  activeMemberMenu: string | null = null;
   private elementRef = inject(ElementRef);
   private chatService = inject(ChatService);
   private http = inject(HttpClient);
@@ -175,21 +175,23 @@ export class ChatWindowComponent implements OnInit, OnDestroy {
       }
     });
 
-    // [MỚI] Effect 2: Cập nhật Active Room cho Notification Service
+    let previousId: string | undefined;
     effect(() => {
-      // Lấy session (phòng chat) đang được chọn từ Facade
-      const currentSession = this.facade.selectedSession();
-
-      if (currentSession) {
-        // Nếu đang mở phòng chat -> Set ID phòng đó là Active
-        // Lưu ý: Đảm bảo 'id' là field chứa ID của phòng chat (hoặc roomId)
-        this.notificationService.setActiveRoom(currentSession.id);
-      } else {
-        // Nếu không chọn phòng nào -> Reset về null
-        this.notificationService.setActiveRoom(null);
-      }
-      
-      // Reset isKicked when selecting a new session
+      const id = this.facade.selectedSession()?.id;
+      if (id === previousId) return;
+      previousId = id;
+      this.roomChanged.next();
+      this.replyingToMsg = null;
+      this.newMessage = '';
+      this.closeRightSidebar();
+      this.closeContextMenu();
+      this.lightboxItem = null;
+      this.showAddMemberModal = false;
+      this.isMediaSectionOpen = false;
+      this.mediaItems = [];
+      this.fileItems = [];
+      this.isMuted = false;
+      this.isLoadingMembers = this.isLoadingMedia = this.isSearching = false;
       this.isKicked = false;
       this.cdr.markForCheck();
     });
@@ -367,7 +369,8 @@ export class ChatWindowComponent implements OnInit, OnDestroy {
 
   // [MỚI] Reset khi component bị hủy (Người dùng chuyển trang khác)
   ngOnDestroy() {
-    this.notificationService.setActiveRoom(null);
+    this.roomChanged.next();
+    this.roomChanged.complete();
     this.cancelRecording();
 
     // Unsubscribe from group events
@@ -398,6 +401,13 @@ export class ChatWindowComponent implements OnInit, OnDestroy {
   }
 
   // --- Các hàm cũ giữ nguyên bên dưới ---
+
+  onComposerEnter(event: Event) {
+    const key = event as KeyboardEvent;
+    if (key.shiftKey || key.isComposing) return;
+    key.preventDefault();
+    this.sendMessage();
+  }
 
   sendMessage() {
     // Block sending if user has been kicked
@@ -554,7 +564,8 @@ export class ChatWindowComponent implements OnInit, OnDestroy {
     }
     
     if (!this.isRecording) return;
-    if (!this.facade.selectedSession()) return;
+    const session = this.facade.selectedSession();
+    if (!session) return;
 
     try {
       const blob = await this.stopRecording();
@@ -586,7 +597,7 @@ export class ChatWindowComponent implements OnInit, OnDestroy {
           // Send immediately via WebSocket
           const ok = this.chatService.sendMessage({
             senderId: this.facade.currentUser().id,
-            recipientId: this.facade.selectedSession()!.id,
+            recipientId: session.id,
             content: url,
             fileName,
             type: MessageType.AUDIO,
@@ -991,7 +1002,7 @@ export class ChatWindowComponent implements OnInit, OnDestroy {
     
     // Focus on the input field
     setTimeout(() => {
-      const textarea = document.querySelector('.message-input') as HTMLTextAreaElement;
+      const textarea = this.elementRef.nativeElement.querySelector('.message-input') as HTMLTextAreaElement;
       textarea?.focus();
     }, 100);
   }
@@ -1150,7 +1161,7 @@ export class ChatWindowComponent implements OnInit, OnDestroy {
     const file = event.target.files[0];
     if (file) {
       event.target.value = '';
-      this.facade.uploadFile(file).subscribe({
+      this.facade.uploadFile(file).pipe(takeUntil(this.roomChanged)).subscribe({
         next: (res: any) => {
             const url = res.url;
             const fileName = res.fileName; // Use original filename from backend
@@ -1368,6 +1379,7 @@ export class ChatWindowComponent implements OnInit, OnDestroy {
   }
 
   closeRightSidebar() {
+    this.activeMemberMenu = null;
     this.showRightSidebar = false;
     this.isSearchMode = false;
     this.searchKeyword = '';
@@ -1377,8 +1389,20 @@ export class ChatWindowComponent implements OnInit, OnDestroy {
     this.groupMembers = [];
   }
 
+  toggleMemberMenu(event: MouseEvent, id: string) {
+    event.stopPropagation();
+    this.activeMemberMenu = this.activeMemberMenu === id ? null : id;
+  }
+
+  @HostListener('document:click')
+  @HostListener('document:keydown.escape')
+  closeMemberMenu() {
+    this.activeMemberMenu = null;
+  }
+
   // --- GROUP MEMBERS (for Group Chats) ---
   toggleGroupMembers() {
+    this.closeMemberMenu();
     this.showGroupMembers = !this.showGroupMembers;
     if (this.showGroupMembers && this.groupMembers.length === 0) {
       this.loadGroupMembers();
@@ -1395,7 +1419,7 @@ export class ChatWindowComponent implements OnInit, OnDestroy {
     // Get group details including member info
     this.http.get<Array<{ id: string; username: string; fullName?: string; avatarUrl?: string }>>(
       `${environment.apiUrl}/rooms/group/${session.id}/members`
-    ).subscribe({
+    ).pipe(takeUntil(this.roomChanged)).subscribe({
       next: (data) => {
         // Ensure data is properly mapped - backend returns array of user objects
         if (Array.isArray(data)) {
@@ -1770,11 +1794,7 @@ export class ChatWindowComponent implements OnInit, OnDestroy {
     this.chatService.deleteGroup(roomId).subscribe({
       next: () => {
         console.log('✅ Deleted group');
-        // Reload sidebar to remove group from list
-        this.facade.loadRooms();
-        // Navigate back to sidebar
-        this.facade.selectSession(null);
-        this.closeRightSidebar();
+        this.facade.removeDeletedRoom(roomId);
         this.cdr.markForCheck();
       },
       error: (err) => {
@@ -1798,14 +1818,14 @@ export class ChatWindowComponent implements OnInit, OnDestroy {
 
   loadMediaAndFiles() {
     const session = this.facade.selectedSession();
-    if (!session) return;
+    if (!session || session.isTemporary) return;
 
     this.isLoadingMedia = true;
     const chatId = session.id;
 
     // Load media (images/videos)
     this.http.get<ChatMessage[]>(`${environment.apiUrl}/messages/${chatId}/media?types=IMAGE,VIDEO`)
-      .subscribe({
+      .pipe(takeUntil(this.roomChanged)).subscribe({
         next: (data) => {
           this.mediaItems = data;
           this.cdr.markForCheck();
@@ -1815,7 +1835,7 @@ export class ChatWindowComponent implements OnInit, OnDestroy {
 
     // Load files
     this.http.get<ChatMessage[]>(`${environment.apiUrl}/messages/${chatId}/media?types=FILE`)
-      .subscribe({
+      .pipe(takeUntil(this.roomChanged)).subscribe({
         next: (data) => {
           this.fileItems = data;
           this.isLoadingMedia = false;
@@ -1840,13 +1860,13 @@ export class ChatWindowComponent implements OnInit, OnDestroy {
   // --- MUTE NOTIFICATIONS ---
   loadMuteStatus() {
     const session = this.facade.selectedSession();
-    if (!session) return;
+    if (!session || session.isTemporary) return;
 
     const userId = this.facade.currentUser()?.id;
     if (!userId) return;
 
     this.http.get<{ muted: boolean }>(`${environment.apiUrl}/rooms/${session.id}/mute/${userId}`)
-      .subscribe({
+      .pipe(takeUntil(this.roomChanged)).subscribe({
         next: (data) => {
           this.isMuted = data.muted;
           this.cdr.markForCheck();
@@ -1859,13 +1879,13 @@ export class ChatWindowComponent implements OnInit, OnDestroy {
 
   toggleMute() {
     const session = this.facade.selectedSession();
-    if (!session) return;
+    if (!session || session.isTemporary) return;
 
     const userId = this.facade.currentUser()?.id;
     if (!userId) return;
 
     this.http.put<{ muted: boolean }>(`${environment.apiUrl}/rooms/${session.id}/mute`, { userId })
-      .subscribe({
+      .pipe(takeUntil(this.roomChanged)).subscribe({
         next: (data) => {
           this.isMuted = data.muted;
           this.cdr.markForCheck();
@@ -1884,7 +1904,7 @@ export class ChatWindowComponent implements OnInit, OnDestroy {
     
     // Focus search input after render
     setTimeout(() => {
-      const input = document.querySelector('.search-input') as HTMLInputElement;
+      const input = this.elementRef.nativeElement.querySelector('.search-input') as HTMLInputElement;
       input?.focus();
     }, 100);
   }
@@ -1900,13 +1920,13 @@ export class ChatWindowComponent implements OnInit, OnDestroy {
     if (!this.searchKeyword.trim()) return;
 
     const session = this.facade.selectedSession();
-    if (!session) return;
+    if (!session || session.isTemporary) return;
 
     this.isSearching = true;
     this.hasSearched = true;
 
     this.http.get<ChatMessage[]>(`${environment.apiUrl}/messages/${session.id}/search?keyword=${encodeURIComponent(this.searchKeyword)}`)
-      .subscribe({
+      .pipe(takeUntil(this.roomChanged)).subscribe({
         next: (results) => {
           this.searchResults = results;
           this.isSearching = false;
@@ -1939,7 +1959,7 @@ export class ChatWindowComponent implements OnInit, OnDestroy {
       // Load messages around the target message using pagination
       this.http.get<ChatMessage[]>(
         `${environment.apiUrl}/messages/${this.facade.selectedSession()?.id}/around/${targetMsg.id}`
-      ).subscribe({
+      ).pipe(takeUntil(this.roomChanged)).subscribe({
         next: (messagesAround) => {
           if (messagesAround && messagesAround.length > 0) {
             // MERGE loaded messages with existing messages instead of replacing
@@ -1985,7 +2005,7 @@ export class ChatWindowComponent implements OnInit, OnDestroy {
     // Sử dụng requestAnimationFrame để tránh blocking UI thread
     requestAnimationFrame(() => {
       // Tìm trực tiếp bằng data-message-id attribute - nhanh hơn nhiều
-      const targetElement = document.querySelector(`[data-message-id="${messageId}"]`) as HTMLElement;
+      const targetElement = this.elementRef.nativeElement.querySelector(`[data-message-id="${messageId}"]`) as HTMLElement;
 
       if (targetElement) {
         // Sử dụng behavior: 'auto' thay vì 'smooth' để điều hướng nhanh hơn

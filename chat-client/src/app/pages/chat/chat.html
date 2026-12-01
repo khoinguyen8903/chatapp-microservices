@@ -2,34 +2,11 @@
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&display=swap" rel="stylesheet">
 
 <main class="chat-app">
-  <!-- Desktop/Tablet Layout (1024px+) -->
-  <div class="desktop-layout">
-    <!-- Sidebar Navigation (Contact List) -->
-    <nav class="chat-sidebar">
+  <div [class.mobile-layout]="isMobile()" [class.desktop-layout]="!isMobile()">
+    <nav class="chat-sidebar" [hidden]="isMobile() && facade.selectedSession()">
       <app-chat-sidebar></app-chat-sidebar>
     </nav>
-
-    <!-- Main Chat Window -->
-    <section class="chat-window">
-      <app-chat-window [onBackToSidebar]="onBackToSidebar"></app-chat-window>
-    </section>
-  </div>
-
-  <!-- Mobile/Tablet Layout (< 1024px) -->
-  <div class="mobile-layout">
-    <!-- Mobile Sidebar View (Contact List) -->
-    <nav
-      class="chat-sidebar-mobile"
-      [class.is-visible]="showSidebar()"
-      [class.is-hidden]="!showSidebar()">
-      <app-chat-sidebar></app-chat-sidebar>
-    </nav>
-
-    <!-- Mobile Chat View -->
-    <section
-      class="chat-window-mobile"
-      [class.is-visible]="!showSidebar()"
-      [class.is-hidden]="showSidebar()">
+    <section class="chat-window" [hidden]="isMobile() && !facade.selectedSession()">
       <app-chat-window [onBackToSidebar]="onBackToSidebar"></app-chat-window>
     </section>
   </div>
