@@ -36,12 +36,16 @@ public class JwtFilter extends OncePerRequestFilter {
             try {
                 Jws<Claims> claims = jwtService.parseToken(token);
                 String userId = claims.getBody().getSubject();
-                String username = (String) claims.getBody().get("username");
+                String fullName = claims.getBody().get("fullName", String.class);
+                String username = claims.getBody().get("username", String.class);
+                String displayName = (fullName != null && !fullName.isBlank()) ? fullName : username;
 
-                UsernamePasswordAuthenticationToken auth =
-                        new UsernamePasswordAuthenticationToken(userId, null, Collections.emptyList());
-                auth.setDetails(new WebAuthenticationDetailsSource().buildDetails(request));
-                SecurityContextHolder.getContext().setAuthentication(auth);
+                if (userId != null && !userId.isBlank()) {
+                    UsernamePasswordAuthenticationToken auth =
+                            new UsernamePasswordAuthenticationToken(userId, displayName, Collections.emptyList());
+                    auth.setDetails(new WebAuthenticationDetailsSource().buildDetails(request));
+                    SecurityContextHolder.getContext().setAuthentication(auth);
+                }
             } catch (Exception ex) {
                 // invalid token -> do not set authentication
             }

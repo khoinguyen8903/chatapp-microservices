@@ -6,9 +6,10 @@ import { BehaviorSubject, EMPTY, Subscription, catchError, exhaustMap, forkJoin,
 
 import { FriendService } from '../../services/friend.service';
 import { Friend, FriendRequest, BlockedUser } from '../../models/friend.models';
-type FriendsTab = 'friends' | 'requests' | 'find' | 'blocked';
-
+import { environment } from '../../../environments/environment';
 import { FindFriendsComponent } from './find-friends/find-friends.component';
+
+type FriendsTab = 'friends' | 'requests' | 'find' | 'blocked';
 
 @Component({
   selector: 'app-friends',
@@ -19,7 +20,7 @@ import { FindFriendsComponent } from './find-friends/find-friends.component';
 })
 export class FriendsComponent implements OnInit, OnDestroy {
   // Tab management
-  activeTab: 'friends' | 'requests' | 'find' | 'blocked' = 'friends';
+  activeTab: FriendsTab = 'friends';
 
   // Data
   friends: Friend[] = [];
@@ -35,7 +36,7 @@ export class FriendsComponent implements OnInit, OnDestroy {
   pendingRequestsCount = 0;
   totalFriends = 0;
 
-  // Search
+  // Search filter for friends list
   searchKeyword = '';
 
   private subscriptions = new Subscription();
@@ -66,12 +67,12 @@ export class FriendsComponent implements OnInit, OnDestroy {
         }))));
       })
     ).subscribe(({ friends, received, sent, blocked }) => {
-      this.friends = friends;
-      this.totalFriends = friends.length;
-      this.receivedRequests = received.filter(r => r.status === 'PENDING');
+      this.friends = friends || [];
+      this.totalFriends = this.friends.length;
+      this.receivedRequests = (received || []).filter(r => r.status === 'PENDING');
       this.pendingRequestsCount = this.receivedRequests.length;
-      this.sentRequests = sent.filter(r => r.status === 'PENDING');
-      this.blockedUsers = blocked;
+      this.sentRequests = (sent || []).filter(r => r.status === 'PENDING');
+      this.blockedUsers = blocked || [];
       this.error = null;
       this.loading = false;
       this.changeDetector.markForCheck();
@@ -82,12 +83,25 @@ export class FriendsComponent implements OnInit, OnDestroy {
     this.subscriptions.unsubscribe();
   }
 
+  get filteredFriends(): Friend[] {
+    const kw = this.searchKeyword.trim().toLowerCase();
+    if (!kw) return this.friends;
+    return this.friends.filter(f =>
+      (f.friendFullName && f.friendFullName.toLowerCase().includes(kw)) ||
+      (f.friendUsername && f.friendUsername.toLowerCase().includes(kw))
+    );
+  }
+
   loadData(): void {
     this.view.next(this.activeTab);
   }
 
   onTabChange(tab: FriendsTab): void {
     this.view.next(tab);
+  }
+
+  goBackToChat(): void {
+    this.router.navigate(['/chat']);
   }
 
   // === FRIEND ACTIONS ===
@@ -193,6 +207,7 @@ export class FriendsComponent implements OnInit, OnDestroy {
   // === BLOCK ACTIONS ===
 
   unblockUser(userId: string): void {
+    if (!userId) return;
     if (!confirm('Bạn có chắc chắn muốn bỏ chặn người dùng này?')) {
       return;
     }
@@ -214,21 +229,39 @@ export class FriendsComponent implements OnInit, OnDestroy {
   // === NAVIGATION ===
 
   viewProfile(userId: string): void {
+    if (!userId) return;
     this.router.navigate(['/profile', userId]);
   }
 
   openChat(friendId: string): void {
+    if (!friendId) return;
     this.router.navigate(['/chat'], { queryParams: { startChatWith: friendId } });
   }
 
   // === HELPERS ===
 
-  getAvatarUrl(url: string | null): string {
-    return url || '/assets/default-avatar.svg';
+  getAvatarUrl(url: string | null | undefined): string {
+    if (!url || !url.trim()) return 'assets/default-avatar.svg';
+    const val = url.trim();
+    if (val.startsWith('http://') || val.startsWith('https://') || val.startsWith('assets/') || val.startsWith('/assets/')) {
+      return val;
+    }
+    const base = (environment.apiUrl || '').replace(/\/+$/, '');
+    return val.startsWith('/') ? `${base}${val}` : `${base}/${val}`;
   }
 
-  formatDate(dateString: string): string {
+  onAvatarError(event: Event): void {
+    const img = event.target as HTMLImageElement;
+    if (img && !img.src.endsWith('default-avatar.svg')) {
+      img.src = 'assets/default-avatar.svg';
+    }
+  }
+
+  formatDate(dateString: string | null | undefined): string {
+    if (!dateString) return 'Không rõ';
     const date = new Date(dateString);
+    if (isNaN(date.getTime())) return 'Không rõ';
+
     const now = new Date();
     const diffMs = now.getTime() - date.getTime();
     const diffMins = Math.floor(diffMs / 60000);
@@ -244,11 +277,12 @@ export class FriendsComponent implements OnInit, OnDestroy {
 
   getStatusText(status: string): string {
     const statusMap: Record<string, string> = {
+      'ACCEPTED': 'Bạn bè',
+      'ONLINE': 'Trực tuyến',
       'ACTIVE': 'Hoạt động',
       'OFFLINE': 'Offline',
       'AWAY': 'Vắng mặt'
     };
-    return statusMap[status] || status;
+    return statusMap[status] || 'Bạn bè';
   }
-
 }

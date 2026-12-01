@@ -24,6 +24,7 @@ export interface FriendRequest {
   receiverId: string;
   receiverUsername: string;
   receiverFullName: string;
+  receiverAvatarUrl?: string | null;
   status: 'PENDING' | 'ACCEPTED' | 'REJECTED';
   message?: string;
   createdAt: string;
@@ -34,8 +35,9 @@ export interface FriendRequest {
  */
 export interface FriendStatus {
   userId: string;
-  status: 'NOT_FRIENDS' | 'PENDING_REQUEST' | 'ARE_FRIENDS' | 'BLOCKED';
+  status: 'SELF' | 'NOT_FRIENDS' | 'PENDING_REQUEST' | 'PENDING_RECEIVED' | 'ARE_FRIENDS' | 'BLOCKED';
   canSendRequest: boolean;
+  requestId?: string;
 }
 
 /**
@@ -53,14 +55,11 @@ export interface BlockedUser {
 }
 
 /**
- * Recommendation Model - Represents a recommended user
+ * Recommendation Model - Matches backend RecommendationDTO
  */
 export interface Recommendation {
-  id: string;
-  username: string;
-  fullName: string;
-  avatarUrl: string | null;
-  mutualFriends?: number;
+  user: User;
+  mutualFriends: string[];
   reason?: string;
 }
 
@@ -76,4 +75,3 @@ export interface User {
   status?: FriendStatus;
   mutualFriends?: number;
 }
-

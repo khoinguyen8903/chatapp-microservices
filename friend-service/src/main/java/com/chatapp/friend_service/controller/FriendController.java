@@ -1,5 +1,6 @@
 package com.chatapp.friend_service.controller;
 
+import com.chatapp.friend_service.dto.BlockedUserDTO;
 import com.chatapp.friend_service.dto.FriendDTO;
 import com.chatapp.friend_service.dto.FriendStatusDTO;
 import com.chatapp.friend_service.service.BlockedUserService;
@@ -49,8 +50,7 @@ public class FriendController {
     }
 
     @GetMapping("/blocked")
-    public ResponseEntity<List<?>> getBlockedUsers() {
-        return ResponseEntity.ok(blockedUserService.getBlockedUsers());
+    public ResponseEntity<List<BlockedUserDTO>> getBlockedUsers() {
+        return ResponseEntity.ok(blockedUserService.getBlockedUserDetails());
     }
 }
-
