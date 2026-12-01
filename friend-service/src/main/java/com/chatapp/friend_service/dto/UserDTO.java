@@ -15,5 +15,13 @@ public class UserDTO {
     private String username;
     private String fullName;
     private String avatarUrl;
-}
+    private FriendStatusDTO status;
+    private Integer mutualFriends;
 
+    public UserDTO(String id, String username, String fullName, String avatarUrl) {
+        this.id = id;
+        this.username = username;
+        this.fullName = fullName;
+        this.avatarUrl = avatarUrl;
+    }
+}

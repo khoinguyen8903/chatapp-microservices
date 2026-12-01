@@ -6,7 +6,7 @@
         type="text"
         [(ngModel)]="searchKeyword"
         (ngModelChange)="onSearchInput($event)"
-        placeholder="Tìm kiếm người dùng (nhập ít nhất 3 ký tự)..."
+        placeholder="Tìm kiếm người dùng (nhập ít nhất 2 ký tự)..."
         class="search-input"
       />
       <button
@@ -24,8 +24,8 @@
       </svg>
     </div>
 
-    <p *ngIf="searchKeyword.length > 0 && searchKeyword.length < 3" class="search-hint">
-      Nhập ít nhất 3 ký tự để tìm kiếm
+    <p *ngIf="searchKeyword.trim().length > 0 && !hasValidSearchQuery" class="search-hint">
+      Nhập ít nhất 2 ký tự để tìm kiếm
     </p>
   </div>
 
@@ -35,8 +35,15 @@
     <p>Đang tìm kiếm...</p>
   </div>
 
+  <!-- Search Error State -->
+  <div *ngIf="searchError && !searchLoading" class="error-state">
+    <span class="error-icon">⚠️</span>
+    <p>{{ searchError }}</p>
+    <button class="btn-retry" (click)="retrySearch()">Thử lại</button>
+  </div>
+
   <!-- Search Results -->
-  <div *ngIf="searchResults.length > 0 && !searchLoading" class="section">
+  <div *ngIf="searchResults.length > 0 && !searchLoading && !searchError" class="section">
     <h2 class="section-title">🔍 Kết quả tìm kiếm ({{ searchResults.length }})</h2>
 
     <div class="user-grid">
@@ -47,7 +54,8 @@
         <div class="user-avatar">
           <img
             [src]="getAvatarUrl(user.avatarUrl)"
-            [alt]="user.fullName"
+            (error)="onAvatarError($event)"
+            [alt]="user.fullName || user.username"
             class="avatar-image"
           />
         </div>
@@ -55,7 +63,7 @@
         <div class="user-info">
           <h3 class="user-name">{{ user.fullName || user.username }}</h3>
           <p class="user-username">@{{ user.username }}</p>
-          <p *ngIf="user.mutualFriends" class="mutual-friends">
+          <p *ngIf="user.mutualFriends && user.mutualFriends > 0" class="mutual-friends">
             {{ user.mutualFriends }} bạn chung
           </p>
           <div *ngIf="getStatusText(user)" [class]="getStatusBadgeClass(user)" class="status-badge">
@@ -66,12 +74,11 @@
         <div class="user-actions">
           <button
             [class.btn-disabled]="isButtonDisabled(user)"
-            (click)="isButtonDisabled(user) ? null : sendFriendRequest(user.id, user.username)"
+            (click)="handleUserAction(user)"
             [disabled]="isButtonDisabled(user)"
             class="btn-request"
             [title]="getButtonText(user)"
           >
-            <span class="btn-icon"></span>
             {{ getButtonText(user) }}
           </button>
           <button
@@ -88,21 +95,21 @@
   </div>
 
   <!-- No Results -->
-  <div *ngIf="searchKeyword.length >= 3 && searchResults.length === 0 && !searchLoading" class="empty-state">
+  <div *ngIf="hasValidSearchQuery && searchResults.length === 0 && !searchLoading && !searchError" class="empty-state">
     <span class="empty-icon">🔍</span>
     <h3>Không tìm thấy người dùng nào</h3>
     <p>Thử từ khóa khác hoặc xem gợi ý bên dưới</p>
   </div>
 
-  <!-- Error State -->
-  <div *ngIf="error" class="error-state">
+  <!-- Recommendations Error State -->
+  <div *ngIf="!hasValidSearchQuery && error" class="error-state">
     <span class="error-icon">⚠️</span>
     <p>{{ error }}</p>
     <button class="btn-retry" (click)="loadRecommendations()">Thử lại</button>
   </div>
 
   <!-- Recommendations Section -->
-  <div *ngIf="!searchKeyword && !error" class="section recommendations-section">
+  <div *ngIf="!hasValidSearchQuery && !error" class="section recommendations-section">
     <h2 class="section-title">✨ Gợi ý kết bạn</h2>
 
     <!-- Loading -->
@@ -115,7 +122,7 @@
     <div *ngIf="!loading && recommendations.length === 0" class="empty-state">
       <span class="empty-icon">👥</span>
       <h3>Chưa có gợi ý nào</h3>
-      <p>Tìm kiếm người dùng để kết bạn nhé!</p>
+      <p>Tìm kiếm người dùng ở thanh phía trên để kết bạn nhé!</p>
     </div>
 
     <!-- Recommendations List -->
@@ -126,35 +133,40 @@
       >
         <div class="user-avatar">
           <img
-            [src]="getAvatarUrl(rec.avatarUrl)"
-            [alt]="rec.fullName"
+            [src]="getAvatarUrl(rec.user.avatarUrl)"
+            (error)="onAvatarError($event)"
+            [alt]="rec.user.fullName || rec.user.username"
             class="avatar-image"
           />
         </div>
 
         <div class="user-info">
-          <h3 class="user-name">{{ rec.fullName || rec.username }}</h3>
-          <p class="user-username">@{{ rec.username }}</p>
-          <p *ngIf="rec.mutualFriends" class="mutual-friends">
-            {{ rec.mutualFriends }} bạn chung
+          <h3 class="user-name">{{ rec.user.fullName || rec.user.username }}</h3>
+          <p class="user-username">@{{ rec.user.username }}</p>
+          <p *ngIf="rec.mutualFriends && rec.mutualFriends.length > 0" class="mutual-friends">
+            {{ rec.mutualFriends.length }} bạn chung
           </p>
           <p *ngIf="rec.reason" class="recommendation-reason">
             <span class="reason-label">Gợi ý:</span> {{ rec.reason }}
           </p>
+          <div *ngIf="getStatusText(rec.user)" [class]="getStatusBadgeClass(rec.user)" class="status-badge">
+            {{ getStatusText(rec.user) }}
+          </div>
         </div>
 
         <div class="user-actions">
           <button
             class="btn-request"
-            (click)="sendFriendRequest(rec.id, rec.username)"
-            title="Gửi lời mời kết bạn"
+            [class.btn-disabled]="isButtonDisabled(rec.user)"
+            [disabled]="isButtonDisabled(rec.user)"
+            (click)="handleUserAction(rec.user)"
+            [title]="getButtonText(rec.user)"
           >
-            <span class="btn-icon">📤</span>
-            Gửi lời mời
+            {{ getButtonText(rec.user) }}
           </button>
           <button
             class="btn-profile"
-            (click)="viewProfile(rec.id)"
+            (click)="viewProfile(rec.user.id)"
             title="Xem hồ sơ"
           >
             <span class="btn-icon">👤</span>
@@ -165,4 +177,3 @@
     </div>
   </div>
 </div>
-

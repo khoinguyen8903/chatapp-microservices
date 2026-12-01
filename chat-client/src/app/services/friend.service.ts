@@ -176,12 +176,11 @@ export class FriendService {
   }
 
   /**
-   * Search users by keyword
-   * Note: Search is handled by auth-service, not friend-service
+   * Search users by keyword (enriched with friendship status & block filtering)
    */
   searchUsers(keyword: string): Observable<User[]> {
     return this.http.get<User[]>(
-      `${this.baseUrl}/users/search?keyword=${encodeURIComponent(keyword)}`,
+      `${this.baseUrl}/api/friends/search?keyword=${encodeURIComponent(keyword.trim())}`,
       { headers: this.getHeaders() }
     );
   }

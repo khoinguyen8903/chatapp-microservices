@@ -2,9 +2,14 @@
   <!-- Header -->
   <header class="friends-header">
     <div class="header-content">
-      <div class="header-branding">
-        <i class="fas fa-comments brand-icon"></i>
-        <span class="brand-text">Chatify</span>
+      <div class="header-left-group">
+        <button class="btn-back-chat" (click)="goBackToChat()" title="Quay lại Trò chuyện">
+          ← Trò chuyện
+        </button>
+        <div class="header-branding" (click)="goBackToChat()" style="cursor: pointer;" title="Về trang Trò chuyện">
+          <i class="fas fa-comments brand-icon"></i>
+          <span class="brand-text">Chatify</span>
+        </div>
       </div>
       <h1 class="header-title">👥 Bạn Bè</h1>
       <div class="header-stats">
@@ -15,12 +20,12 @@
       </div>
     </div>
 
-    <!-- Search Box -->
-    <div class="search-box">
+    <!-- Search Box (only shown on Friends List tab so it doesn't duplicate Find Friends search) -->
+    <div *ngIf="activeTab === 'friends'" class="search-box">
       <input
         type="text"
         [(ngModel)]="searchKeyword"
-        placeholder="Tìm kiếm bạn bè..."
+        placeholder="Tìm kiếm trong danh sách bạn bè..."
         class="search-input"
       />
       <svg class="search-icon" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke="currentColor">
@@ -98,15 +103,22 @@
         </button>
       </div>
 
-      <div *ngIf="friends.length > 0" class="friends-grid">
+      <div *ngIf="friends.length > 0 && filteredFriends.length === 0" class="empty-state small">
+        <span class="empty-icon">🔍</span>
+        <h3>Không tìm thấy bạn bè khớp từ khóa</h3>
+        <p>Thử nhập tên khác hoặc sang tab Tìm Bạn để kết bạn mới</p>
+      </div>
+
+      <div *ngIf="filteredFriends.length > 0" class="friends-grid">
         <div
-          *ngFor="let friend of friends"
+          *ngFor="let friend of filteredFriends"
           class="friend-card"
         >
           <div class="friend-avatar">
             <img
               [src]="getAvatarUrl(friend.friendAvatarUrl)"
-              [alt]="friend.friendFullName"
+              (error)="onAvatarError($event)"
+              [alt]="friend.friendFullName || friend.friendUsername"
               class="avatar-image"
             />
           </div>
@@ -169,14 +181,15 @@
             <div class="request-avatar">
               <img
                 [src]="getAvatarUrl(request.senderAvatarUrl)"
-                [alt]="request.senderFullName"
+                (error)="onAvatarError($event)"
+                [alt]="request.senderFullName || request.senderUsername"
                 class="avatar-image"
               />
             </div>
 
             <div class="request-info">
-              <h3 class="request-name">{{ request.senderFullName || request.senderUsername }}</h3>
-              <p class="request-username">@{{ request.senderUsername }}</p>
+              <h3 class="request-name">{{ request.senderFullName || request.senderUsername || request.senderId }}</h3>
+              <p class="request-username">@{{ request.senderUsername || request.senderId }}</p>
               <p *ngIf="request.message" class="request-message">"{{ request.message }}"</p>
               <p class="request-date">{{ formatDate(request.createdAt) }}</p>
             </div>
@@ -225,15 +238,16 @@
           >
             <div class="request-avatar">
               <img
-                [src]="getAvatarUrl(request.receiverUsername ? '/assets/default-avatar.svg' : null)"
-                [alt]="request.receiverFullName"
+                [src]="getAvatarUrl(request.receiverAvatarUrl)"
+                (error)="onAvatarError($event)"
+                [alt]="request.receiverFullName || request.receiverUsername"
                 class="avatar-image"
               />
             </div>
 
             <div class="request-info">
-              <h3 class="request-name">{{ request.receiverFullName || request.receiverUsername }}</h3>
-              <p class="request-username">@{{ request.receiverUsername }}</p>
+              <h3 class="request-name">{{ request.receiverFullName || request.receiverUsername || request.receiverId }}</h3>
+              <p class="request-username">@{{ request.receiverUsername || request.receiverId }}</p>
               <p *ngIf="request.message" class="request-message">"{{ request.message }}"</p>
               <p class="request-date">{{ formatDate(request.createdAt) }}</p>
             </div>
@@ -246,6 +260,13 @@
               >
                 <span class="btn-icon">❌</span>
                 Hủy
+              </button>
+              <button
+                class="btn-profile"
+                (click)="viewProfile(request.receiverId)"
+                title="Xem hồ sơ"
+              >
+                <span class="btn-icon">👤</span>
               </button>
             </div>
           </div>
@@ -274,7 +295,8 @@
           <div class="blocked-avatar">
             <img
               [src]="getAvatarUrl(blockedUser.blockedAvatarUrl)"
-              [alt]="blockedUser.blockedFullName"
+              (error)="onAvatarError($event)"
+              [alt]="blockedUser.blockedFullName || blockedUser.blockedUsername"
               class="avatar-image grayscale"
             />
           </div>
@@ -303,4 +325,3 @@
     </div>
   </div>
 </div>
-

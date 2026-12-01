@@ -12,9 +12,7 @@ import org.hibernate.annotations.UpdateTimestamp;
 import java.time.LocalDateTime;
 
 @Entity
-@Table(name = "friend_requests", uniqueConstraints = {
-    @UniqueConstraint(columnNames = {"sender_id", "receiver_id"})
-})
+@Table(name = "friend_requests")
 @Data
 @Builder
 @NoArgsConstructor
