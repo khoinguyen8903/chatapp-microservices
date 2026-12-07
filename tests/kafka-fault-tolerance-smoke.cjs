@@ -9,9 +9,14 @@ const { createAccount } = require('./release-accounts.cjs');
 
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 
-async function fetchJson(url, options = {}) {
+async function fetchOk(url, options = {}) {
   const response = await fetch(url, { signal: AbortSignal.timeout(25000), ...options });
   assert.equal(response.status, 200, `${options.method || 'GET'} ${url} -> ${response.status}`);
+  return response;
+}
+
+async function fetchJson(url, options = {}) {
+  const response = await fetchOk(url, options);
   return response.json();
 }
 
@@ -86,7 +91,7 @@ async function run() {
     assert.ok(invite, 'Pending friend request should exist');
 
     // 2. Accept friend request while notification-service is DOWN
-    await fetchJson(`${base}/api/friends/requests/${invite.id}/accept`, {
+    await fetchOk(`${base}/api/friends/requests/${invite.id}/accept`, {
       method: 'PUT',
       headers: { Authorization: 'Bearer ' + bob.token, 'Content-Type': 'application/json' },
       body: JSON.stringify({}),
