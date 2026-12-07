@@ -1,0 +1,13 @@
+services:
+  kafka-ui:
+    image: provectuslabs/kafka-ui:v0.7.2@sha256:8f2ff02d64b0a7a2b71b6b3b3148b85f66d00ec20ad40c30bdcd415d46d31818
+    restart: unless-stopped
+    networks: [chat-internal, app-network]
+    ports: ["127.0.0.1:${KAFKA_UI_PORT:-18088}:8080"]
+    mem_limit: 256m
+    depends_on:
+      kafka: {condition: service_healthy}
+    environment:
+      KAFKA_CLUSTERS_0_NAME: chatify-local
+      KAFKA_CLUSTERS_0_BOOTSTRAPSERVERS: kafka:9092
+      DYNAMIC_CONFIG_ENABLED: "false"

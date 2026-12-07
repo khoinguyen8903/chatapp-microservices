@@ -5,6 +5,7 @@ import com.chatapp.friend_service.dto.*;
 import com.chatapp.friend_service.entity.*;
 import com.chatapp.friend_service.enums.*;
 import com.chatapp.friend_service.exception.*;
+import com.chatapp.friend_service.outbox.FriendEventPublisher;
 import com.chatapp.friend_service.repository.*;
 import org.junit.jupiter.api.*;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -28,7 +29,7 @@ class FriendshipFlowTest {
     @Mock FriendRequestRepository invites;
     @Mock BlockedUserRepository blocks;
     @Mock AuthClient profiles;
-    @Mock NotificationClient notifications;
+    @Mock FriendEventPublisher friendEventPublisher;
     @InjectMocks FriendRequestService requests;
     @InjectMocks FriendService friends;
     @InjectMocks BlockedUserService blocking;
@@ -84,8 +85,7 @@ class FriendshipFlowTest {
         assertThat(result.getSenderId()).isEqualTo("A");
         assertThat(result.getReceiverUsername()).isEqualTo("binh");
         verify(invites).deleteBetweenUsersWhereStatusNot("A", "B", RequestStatus.PENDING);
-        verify(notifications).sendNotification(argThat(payload ->
-                payload.get("userId").equals("B") && "Alice".equals(payload.get("senderName"))));
+        verify(friendEventPublisher).publishFriendRequestSent("persisted-id", "A", "B", "Alice");
     }
 
     @Test void acceptingAddsReciprocalLinksOnlyForPendingRecipientAndPreventsReplay() {
@@ -98,6 +98,7 @@ class FriendshipFlowTest {
         verify(links, times(2)).save(captor.capture());
         assertThat(captor.getAllValues()).extracting(Friendship::getUserId, Friendship::getFriendId)
                 .containsExactlyInAnyOrder(tuple("A", "B"), tuple("B", "A"));
+        verify(friendEventPublisher).publishFriendRequestAccepted("invitation", "B", "A", "Alice");
 
         // Replay on already ACCEPTED request must fail with 409 RequestAlreadyExistsException
         assertThatThrownBy(() -> requests.acceptRequest("invitation"))

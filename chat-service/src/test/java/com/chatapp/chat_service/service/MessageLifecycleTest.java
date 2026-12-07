@@ -22,7 +22,7 @@ class MessageLifecycleTest {
     @Mock MongoTemplate mongo;
     @Mock ChatMessageRepository messages;
     @Mock ChatRoomService rooms;
-    @Mock NotificationClient notifications;
+    @Mock ChatEventPublisher chatEventPublisher;
     @Mock UserClient users;
     @Mock MediaClient media;
     @InjectMocks ChatMessageService service;
@@ -45,7 +45,10 @@ class MessageLifecycleTest {
         when(rooms.shouldSuppressNotification("group","C")).thenReturn(true);
         assertThat(service.save(msg,"Mai")).isSameAs(msg);
         verify(rooms).updateChatRoomLastMessage(eq("group"),anyString(),eq(msg.getTimestamp()));
-        verify(notifications,timeout(2000)).sendNotification(argThat(request -> request.getUserId().equals("B")));
+        verify(chatEventPublisher,timeout(2000)).publishMessageNotification(
+                eq("B"), eq("A"), eq("Mai"), anyString(), eq("group"), eq("first"), eq(type.name()));
+        verify(chatEventPublisher, never()).publishMessageNotification(
+                eq("C"), any(), any(), any(), any(), any(), any());
     }
 
     @Test void attachmentRequiresOwnershipAndCurrentRoomMembership() {

@@ -88,6 +88,35 @@ services:
       interval: 5s
       timeout: 3s
       retries: 20
+  kafka:
+    image: apache/kafka:3.9.0@sha256:fbc7d7c428e3755cf36518d4976596002477e4c052d1f80b5b9eafd06d0fff2f
+    restart: unless-stopped
+    networks: [chat-internal]
+    mem_limit: 512m
+    volumes: [kafka_data:/tmp/kraft-combined-logs]
+    environment:
+      CLUSTER_ID: "MkU3OEVBNTcwNTJENDM2Qk"
+      KAFKA_NODE_ID: "1"
+      KAFKA_PROCESS_ROLES: "broker,controller"
+      KAFKA_CONTROLLER_QUORUM_VOTERS: "1@kafka:9093"
+      KAFKA_LISTENERS: "PLAINTEXT://:9092,CONTROLLER://:9093"
+      KAFKA_ADVERTISED_LISTENERS: "PLAINTEXT://kafka:9092"
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: "CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT"
+      KAFKA_INTER_BROKER_LISTENER_NAME: "PLAINTEXT"
+      KAFKA_CONTROLLER_LISTENER_NAMES: "CONTROLLER"
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: "1"
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: "1"
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: "1"
+      KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: "0"
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: "false"
+      KAFKA_LOG_RETENTION_HOURS: "168"
+      KAFKA_HEAP_OPTS: "-Xms256m -Xmx384m"
+    healthcheck:
+      test: ["CMD-SHELL", "/opt/kafka/bin/kafka-broker-api-versions.sh --bootstrap-server 127.0.0.1:9092 >/dev/null 2>&1"]
+      interval: 10s
+      timeout: 10s
+      start_period: 40s
+      retries: 15
   auth-service:
     <<: *java
     image: chatify-release/auth-service:${RELEASE_TAG:-local}
@@ -126,6 +155,7 @@ services:
     depends_on:
       friend-db: {condition: service_healthy}
       auth-service: {condition: service_healthy}
+      kafka: {condition: service_healthy}
     environment:
       <<: *jvm
       SERVER_PORT: "8085"
@@ -136,6 +166,8 @@ services:
       JWT_SECRET: "${JWT_SECRET:?Set JWT_SECRET}"
       AUTH_SERVICE_URL: http://auth-service:8081
       NOTIFICATION_SERVICE_URL: http://notification-service:8080
+      SPRING_KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+      APP_KAFKA_ENABLED: "true"
   media-service:
     <<: *java
     image: chatify-release/media-service:${RELEASE_TAG:-local}
@@ -166,12 +198,15 @@ services:
       args: {REVISION: "${RELEASE_TAG:-local}"}
     depends_on:
       chat-mongo: {condition: service_healthy}
+      kafka: {condition: service_healthy}
     environment:
       <<: *jvm
       SERVER_PORT: "8082"
       JWT_SECRET: "${JWT_SECRET:?Set JWT_SECRET}"
       SPRING_DATA_MONGODB_URI: mongodb://chat-mongo:27017/chatdb
       NOTIFICATION_SERVICE_URL: http://notification-service:8080
+      SPRING_KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+      APP_KAFKA_ENABLED: "true"
   notification-service:
     <<: *java
     image: chatify-release/notification-service:${RELEASE_TAG:-local}
@@ -181,11 +216,14 @@ services:
       args: {REVISION: "${RELEASE_TAG:-local}"}
     depends_on:
       redis: {condition: service_healthy}
+      kafka: {condition: service_healthy}
     environment:
       <<: *jvm
       SERVER_PORT: "8080"
       SPRING_DATA_REDIS_HOST: redis
       APP_FIREBASE_ENABLED: "false"
+      SPRING_KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+      APP_KAFKA_ENABLED: "true"
   api-gateway:
     <<: *java
     image: chatify-release/api-gateway:${RELEASE_TAG:-local}
@@ -231,3 +269,4 @@ volumes:
   minio_data:
   redis_data:
   mailpit_data:
+  kafka_data:
