@@ -32,6 +32,11 @@ public class NotificationController {
         return ResponseEntity.ok("Lưu token thành công!");
     }
 
+    /**
+     * @deprecated Legacy synchronous HTTP dispatch endpoint retained only for backward compatibility.
+     *             Producers should publish domain events to Kafka topics instead.
+     */
+    @Deprecated(forRemoval = false)
     @PostMapping("/send")
     public ResponseEntity<String> sendNotification(@RequestBody Map<String, Object> request) {
         // [FIX] Dùng String.valueOf để tránh lỗi ép kiểu null

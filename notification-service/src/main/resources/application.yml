@@ -6,11 +6,32 @@ spring:
     redis:
       host: redis
       port: 6379
+  kafka:
+    bootstrap-servers: ${SPRING_KAFKA_BOOTSTRAP_SERVERS:localhost:9092}
+    consumer:
+      group-id: ${APP_KAFKA_CONSUMER_GROUP:notification-service-v1}
+      auto-offset-reset: earliest
+      enable-auto-commit: false
+    listener:
+      auto-startup: ${APP_KAFKA_ENABLED:true}
 
 app:
   firebase:
     enabled: false
     config: file:/run/secrets/firebase-service-account.json
+  kafka:
+    enabled: ${APP_KAFKA_ENABLED:true}
+    dlt-group-id: ${APP_KAFKA_DLT_GROUP:notification-dlt-auditor-v1}
+    concurrency: ${APP_KAFKA_CONCURRENCY:3}
+    topics:
+      chat: ${APP_KAFKA_TOPIC_CHAT:chatify.chat.notifications.v1}
+      friend: ${APP_KAFKA_TOPIC_FRIEND:chatify.friend.events.v1}
+      dlt: ${APP_KAFKA_TOPIC_DLT:chatify.notifications.dlt.v1}
+    retry:
+      initial-interval-ms: ${APP_KAFKA_RETRY_INITIAL_MS:1000}
+      multiplier: ${APP_KAFKA_RETRY_MULTIPLIER:2.0}
+      max-retries: ${APP_KAFKA_RETRY_MAX_RETRIES:3}
+
 springdoc:
   paths-to-match: /api/notifications/token
 

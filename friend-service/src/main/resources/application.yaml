@@ -7,6 +7,8 @@ spring:
       enabled: true
   application:
     name: friend-service
+  kafka:
+    bootstrap-servers: ${SPRING_KAFKA_BOOTSTRAP_SERVERS:localhost:9092}
   datasource:
     hikari:
       minimum-idle: 1
@@ -36,6 +38,15 @@ auth-service:
 
 notification-service:
   url: ${NOTIFICATION_SERVICE_URL:http://notification-service:8080}
+
+app:
+  kafka:
+    enabled: ${APP_KAFKA_ENABLED:true}
+    topics:
+      friend: ${APP_KAFKA_TOPIC_FRIEND:chatify.friend.events.v1}
+  outbox:
+    poll-interval-ms: ${APP_OUTBOX_POLL_INTERVAL_MS:1000}
+    max-retries: ${APP_OUTBOX_MAX_RETRIES:10}
 
 jwt:
   secret: ${JWT_SECRET}

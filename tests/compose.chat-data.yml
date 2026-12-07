@@ -3,6 +3,10 @@ x-java-health: &java-health
   timeout: 10s
 
 services:
+  kafka:
+    healthcheck:
+      start_period: 60s
+      timeout: 15s
   chat-mongo:
     healthcheck:
       timeout: 30s
@@ -18,6 +22,7 @@ services:
     healthcheck: *java-health
   notification-service:
     healthcheck: *java-health
+    ports: ["127.0.0.1:${NOTIFICATION_TEST_PORT:-18084}:8080"]
   api-gateway:
     healthcheck: *java-health
   mailpit:

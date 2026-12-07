@@ -1,7 +1,6 @@
 package com.chatapp.friend_service.service;
 
 import com.chatapp.friend_service.client.AuthClient;
-import com.chatapp.friend_service.client.NotificationClient;
 import com.chatapp.friend_service.dto.FriendRequestDTO;
 import com.chatapp.friend_service.dto.FriendResponseDTO;
 import com.chatapp.friend_service.entity.FriendRequest;
@@ -15,6 +14,7 @@ import com.chatapp.friend_service.exception.RequestAlreadyExistsException;
 import com.chatapp.friend_service.exception.UnauthorizedFriendActionException;
 import com.chatapp.friend_service.exception.UserBlockedException;
 import com.chatapp.friend_service.exception.UserNotFoundException;
+import com.chatapp.friend_service.outbox.FriendEventPublisher;
 import com.chatapp.friend_service.repository.BlockedUserRepository;
 import com.chatapp.friend_service.repository.FriendRequestRepository;
 import com.chatapp.friend_service.repository.FriendshipRepository;
@@ -25,8 +25,6 @@ import org.springframework.security.core.Authentication;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
-import org.springframework.transaction.support.TransactionSynchronization;
-import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import java.util.ArrayList;
 import java.util.Collections;
@@ -47,7 +45,7 @@ public class FriendRequestService {
     private final FriendshipRepository friendshipRepository;
     private final BlockedUserRepository blockedUserRepository;
     private final AuthClient authClient;
-    private final NotificationClient notificationClient;
+    private final FriendEventPublisher friendEventPublisher;
 
     private String getCurrentUserId() {
         return SecurityContextHolder.getContext().getAuthentication().getPrincipal().toString();
@@ -111,26 +109,12 @@ public class FriendRequestService {
         friendRequest = friendRequestRepository.save(friendRequest);
 
         String senderDisplay = getCurrentUserDisplayName();
-        String requestId = friendRequest.getId();
-        Map<String, Object> notification = new HashMap<>();
-        notification.put("userId", receiverId);
-        notification.put("type", "FRIEND_REQUEST");
-        notification.put("senderName", senderDisplay != null ? senderDisplay : "Lời mời kết bạn");
-        notification.put("title", "Lời mời kết bạn mới");
-        notification.put("body", "Đã gửi cho bạn một lời mời kết bạn");
-        notification.put("message", "You have received a new friend request");
-        notification.put("data", Map.of(
-                "requestId", requestId != null ? requestId : "",
-                "senderId", senderId
-        ));
-
-        dispatchAfterCommit(() -> {
-            try {
-                notificationClient.sendNotification(notification);
-            } catch (Exception e) {
-                log.warn("Failed to send notification: {}", e.getMessage());
-            }
-        });
+        friendEventPublisher.publishFriendRequestSent(
+                friendRequest.getId(),
+                senderId,
+                receiverId,
+                senderDisplay
+        );
 
         Map<String, AuthClient.AuthUserResponse> profileMap = new HashMap<>();
         if (receiverProfile != null && receiverProfile.getId() != null) {
@@ -195,22 +179,12 @@ public class FriendRequestService {
         }
 
         String receiverDisplay = getCurrentUserDisplayName();
-        Map<String, Object> notification = new HashMap<>();
-        notification.put("userId", request.getSenderId());
-        notification.put("type", "FRIEND_ACCEPTED");
-        notification.put("senderName", receiverDisplay != null ? receiverDisplay : "Kết bạn thành công");
-        notification.put("title", "Đã chấp nhận kết bạn");
-        notification.put("body", "Đã chấp nhận lời mời kết bạn của bạn");
-        notification.put("message", "Your friend request has been accepted");
-        notification.put("data", Map.of("friendId", request.getReceiverId()));
-
-        dispatchAfterCommit(() -> {
-            try {
-                notificationClient.sendNotification(notification);
-            } catch (Exception e) {
-                log.warn("Failed to send notification: {}", e.getMessage());
-            }
-        });
+        friendEventPublisher.publishFriendRequestAccepted(
+                request.getId(),
+                request.getSenderId(),
+                request.getReceiverId(),
+                receiverDisplay
+        );
     }
 
     @Transactional
@@ -298,18 +272,5 @@ public class FriendRequestService {
                 .message(request.getMessage())
                 .createdAt(request.getCreatedAt())
                 .build();
-    }
-
-    private void dispatchAfterCommit(Runnable task) {
-        if (TransactionSynchronizationManager.isSynchronizationActive()) {
-            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
-                @Override
-                public void afterCommit() {
-                    task.run();
-                }
-            });
-        } else {
-            task.run();
-        }
     }
 }

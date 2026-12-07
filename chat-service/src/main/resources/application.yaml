@@ -7,6 +7,8 @@ spring:
       enabled: true
   application:
     name: chat-service
+  kafka:
+    bootstrap-servers: ${SPRING_KAFKA_BOOTSTRAP_SERVERS:localhost:9092}
   data:
     mongodb:
       uri: mongodb://chat-mongo:27017/chatdb
@@ -18,6 +20,15 @@ application:
   config:
     # Biến này sẽ hứng giá trị từ Docker (NOTIFICATION_SERVICE_URL)
     notification-url: ${NOTIFICATION_SERVICE_URL:http://localhost:8084}
+
+app:
+  kafka:
+    enabled: ${APP_KAFKA_ENABLED:true}
+    topics:
+      chat: ${APP_KAFKA_TOPIC_CHAT:chatify.chat.notifications.v1}
+  outbox:
+    poll-interval-ms: ${APP_OUTBOX_POLL_INTERVAL_MS:3000}
+    max-retries: ${APP_OUTBOX_MAX_RETRIES:10}
 springdoc:
   paths-to-match: /messages/**,/rooms/**
 

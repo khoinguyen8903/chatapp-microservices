@@ -1,7 +1,6 @@
 package com.chatapp.friend_service;
 
 import com.chatapp.friend_service.client.AuthClient;
-import com.chatapp.friend_service.client.NotificationClient;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.jsonwebtoken.Jwts;
@@ -33,7 +32,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
-@SpringBootTest
+@SpringBootTest(properties = "app.kafka.enabled=false")
 @AutoConfigureMockMvc
 class FriendServiceIntegrationTest {
 
@@ -42,7 +41,6 @@ class FriendServiceIntegrationTest {
     @Value("${jwt.secret}") String jwtSecret;
 
     @MockBean AuthClient authClient;
-    @MockBean NotificationClient notificationClient;
 
     private static final Map<String, AuthClient.AuthUserResponse> DIRECTORY = Map.of(
             "user-a", new AuthClient.AuthUserResponse("user-a", "alice", "Alice Nguyen", "/avatars/a.png"),

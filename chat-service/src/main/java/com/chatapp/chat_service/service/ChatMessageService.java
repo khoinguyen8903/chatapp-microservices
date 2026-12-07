@@ -1,8 +1,6 @@
 package com.chatapp.chat_service.service;
 
-import com.chatapp.chat_service.client.NotificationClient;
 import com.chatapp.chat_service.client.UserClient;
-import com.chatapp.chat_service.dto.NotificationRequest;
 import com.chatapp.chat_service.enums.MessageStatus;
 import com.chatapp.chat_service.enums.MessageType;
 import com.chatapp.chat_service.model.ChatMessage;
@@ -32,7 +30,7 @@ public class ChatMessageService {
     @Autowired private MongoTemplate mongo;
     @Autowired private ChatMessageRepository repository;
     @Autowired private ChatRoomService chatRoomService;
-    @Autowired private NotificationClient notificationClient;
+    @Autowired private ChatEventPublisher chatEventPublisher;
     @Autowired
     private UserClient userClient;
 
@@ -66,15 +64,12 @@ public class ChatMessageService {
         // 3. [NEW] Update ChatRoom with last message preview
         updateChatRoomLastMessage(savedMessage);
 
-        // 4. Gửi thông báo bất đồng bộ (Async)
-        CompletableFuture.runAsync(() -> {
-            try {
-                handleNotification(savedMessage, senderName);
-            } catch (Exception e) {
-                System.err.println(">> Lỗi gửi thông báo: " + e.getMessage());
-                e.printStackTrace();
-            }
-        });
+        // 4. Phát sự kiện thông báo bất đồng bộ qua Apache Kafka (kèm MongoDB fallback outbox)
+        try {
+            handleNotification(savedMessage, senderName);
+        } catch (Exception e) {
+            System.err.println(">> Lỗi phát sự kiện thông báo Kafka: " + e.getMessage());
+        }
 
         return savedMessage;
     }
@@ -158,14 +153,15 @@ public class ChatMessageService {
                         continue;
                     }
                     
-                    NotificationRequest notiReq = new NotificationRequest(
+                    chatEventPublisher.publishMessageNotification(
                             memberId,
-                            senderName, // Username người gửi
+                            message.getSenderId(),
+                            senderName,
                             notificationBody,
-                            message.getChatId()
+                            message.getChatId(),
+                            message.getId(),
+                            type != null ? type.name() : "TEXT"
                     );
-                    System.out.println("📤 [ChatMessageService] Sending notification to group member " + memberId + " with senderName: " + senderName);
-                    notificationClient.sendNotification(notiReq);
                 }
             }
         } else {
@@ -176,14 +172,15 @@ public class ChatMessageService {
                 return;
             }
             
-            NotificationRequest notiReq = new NotificationRequest(
+            chatEventPublisher.publishMessageNotification(
                     message.getRecipientId(),
-                    senderName, // Username người gửi
+                    message.getSenderId(),
+                    senderName,
                     notificationBody,
-                    message.getChatId()
+                    message.getChatId(),
+                    message.getId(),
+                    type != null ? type.name() : "TEXT"
             );
-            System.out.println("📤 [ChatMessageService] Sending 1-1 notification to " + message.getRecipientId() + " with senderName: " + senderName);
-            notificationClient.sendNotification(notiReq);
         }
     }
 
