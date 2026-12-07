@@ -60,8 +60,8 @@ async function run() {
   assert.ok(container, 'Set NOTIFICATION_CONTAINER to the running notification-service container ID or name');
 
   const [alice, bob] = await Promise.all([
-    createAccount(base, mailbox, 'kafka-a'),
-    createAccount(base, mailbox, 'kafka-b'),
+    createAccount(base, mailbox, 'ka'),
+    createAccount(base, mailbox, 'kb'),
   ]);
 
   const baseline = await fetchJson(`${metricsUrl}/internal/notifications/metrics`);
